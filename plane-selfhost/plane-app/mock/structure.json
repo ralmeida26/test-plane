@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "_comment": "The mock company's role map, loaded by seed.py through POST /org/api/structure/import. Same format as GET /org/api/structure/export. Levels are listed top first. A role reports to a role on a higher level; 'reports_to' is a role name, or {department, role} when the name is not unique. 'person' in the people list is a key from PEOPLE in seed.py ('you' is the --invite account).",
+  "levels": [
+    { "name": "Managing director" },
+    { "name": "Head" },
+    { "name": "Team lead" },
+    { "name": "Officer" }
+  ],
+  "departments": [
+    { "name": "Executive office", "lead_role": "Managing Director" },
+    { "name": "Claims", "lead_role": "Head of Claims" },
+    { "name": "Claim handling", "lead_role": "Claims Team Lead" },
+    { "name": "Surveying", "lead_role": "Chief Surveyor" },
+    { "name": "Workshop network", "lead_role": "Workshop Network Manager" },
+    { "name": "Finance & payouts", "lead_role": "Finance & Payouts Manager" },
+    { "name": "Customer care", "lead_role": "Customer Care Lead" },
+    { "name": "People", "lead_role": "HR Manager" }
+  ],
+  "roles": [
+    { "name": "Managing Director", "department": "Executive office", "level": "Managing director", "reports_to": null },
+    { "name": "Head of Claims", "department": "Claims", "level": "Head", "reports_to": "Managing Director" },
+    { "name": "Finance & Payouts Manager", "department": "Finance & payouts", "level": "Head", "reports_to": "Managing Director" },
+    { "name": "Customer Care Lead", "department": "Customer care", "level": "Head", "reports_to": "Managing Director" },
+    { "name": "HR Manager", "department": "People", "level": "Head", "reports_to": "Managing Director",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } },
+    { "name": "Claims Team Lead", "department": "Claim handling", "level": "Team lead", "reports_to": "Head of Claims" },
+    { "name": "Chief Surveyor", "department": "Surveying", "level": "Team lead", "reports_to": "Head of Claims" },
+    { "name": "Workshop Network Manager", "department": "Workshop network", "level": "Team lead", "reports_to": "Head of Claims" },
+    { "name": "Claim Handler", "department": "Claim handling", "level": "Officer", "reports_to": "Claims Team Lead" },
+    { "name": "Motor Surveyor", "department": "Surveying", "level": "Officer", "reports_to": "Chief Surveyor" },
+    { "name": "Repair Coordinator", "department": "Workshop network", "level": "Officer", "reports_to": "Workshop Network Manager" },
+    { "name": "Payments Officer", "department": "Finance & payouts", "level": "Officer", "reports_to": "Finance & Payouts Manager" },
+    { "name": "Customer Care Agent", "department": "Customer care", "level": "Officer", "reports_to": "Customer Care Lead" },
+    { "name": "HR Officer", "department": "People", "level": "Officer", "reports_to": "HR Manager",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } }
+  ],
+  "people": [
+    { "person": "maya", "role": "Managing Director" },
+    { "person": "you", "role": "Head of Claims" },
+    { "person": "carol", "role": "Claims Team Lead" },
+    { "person": "bob", "role": "Claim Handler" },
+    { "person": "grace", "role": "Claim Handler" },
+    { "person": "alice", "role": "Chief Surveyor" },
+    { "person": "elena", "role": "Motor Surveyor" },
+    { "person": "henry", "role": "Motor Surveyor" },
+    { "person": "david", "role": "Workshop Network Manager" },
+    { "person": "farid", "role": "Repair Coordinator" },
+    { "person": "ines", "role": "Finance & Payouts Manager" },
+    { "person": "kwame", "role": "Payments Officer" },
+    { "person": "nia", "role": "Customer Care Lead" },
+    { "person": "priya", "role": "HR Manager" }
+  ]
+}

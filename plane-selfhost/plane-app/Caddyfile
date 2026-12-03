@@ -19,6 +19,15 @@
 		file_server
 	}
 
+	# Shared helper and styles of the pages that talk to org-api: static/lib.js, static/lib.css
+	@applib path /apps/lib.js /apps/lib.css
+	handle @applib {
+		root * /srv/static
+		uri strip_prefix /apps
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# Org chart page: static/org.html
 	@org path /org /org/ /org.html
 	handle @org {
@@ -27,7 +36,33 @@
 		file_server
 	}
 
-	# Clock in/out page: static/clock.html (all data is read from and written to Plane's own API)
+	# Tasks page: static/tasks.html (tasks and tickets; every read and write goes through org-api)
+	@tasks path /tasks /tasks/ /tasks.html
+	handle @tasks {
+		root * /srv/static
+		rewrite * /tasks.html
+		file_server
+	}
+
+	# Admin page: static/admin.html (task setup, task types, intake templates, settings; via org-api)
+	@adminpage path /admin /admin/ /admin.html
+	handle @adminpage {
+		root * /srv/static
+		rewrite * /admin.html
+		file_server
+	}
+
+	# Home page: static/home.html (my work, my clock, inbox, team and HR panels; one read of org-api's /home).
+	# apps.js also shows it over Plane's own workspace home (/<workspace-slug>/).
+	@homepage path /home /home/ /home.html
+	handle @homepage {
+		root * /srv/static
+		rewrite * /home.html
+		file_server
+	}
+
+	# Clock in/out page: static/clock.html (shifts are read and written through org-api's /clock endpoints;
+	# a shift is a work item in the Attendance project, ATT)
 	@clockpage path /clock /clock/ /clock.html
 	handle @clockpage {
 		root * /srv/static

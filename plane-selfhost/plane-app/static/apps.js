@@ -12,6 +12,8 @@
   const APPS = [
     { id: 'org', label: 'Org chart', hint: 'Who reports to whom, from you up and down', url: '/org', color: '#6250d6',
       icon: '<rect x="5.5" y="1.5" width="5" height="3.5" rx="1"/><rect x="1" y="11" width="5" height="3.5" rx="1"/><rect x="10" y="11" width="5" height="3.5" rx="1"/><path d="M8 5v3M3.5 11V8h9v3"/>' },
+    { id: 'tasks', label: 'Tasks', hint: 'Your work, your team\'s queue, claims and tickets', url: '/tasks', color: '#3f76ff',
+      icon: '<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 6.25l1.25 1.25L8.5 5.25M5 10.5h6M10 6.5h1"/>' },
     { id: 'clock', label: 'Clock in / out', hint: 'Start and end your shift', url: '/clock', color: '#2a78d6',
       icon: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.5V8l2.5 1.5"/>' },
     { id: 'attendance', label: 'Attendance', hint: 'Who has not clocked in or out for too long', url: '/blank', color: '#0f8b8d',
@@ -22,6 +24,8 @@
       icon: '<circle cx="8" cy="8" r="6.25"/><path d="M5 8.25l2 2 4-4.5"/>' },
     { id: 'okrs', label: 'OKRs', hint: 'Company, team and personal targets', url: '/okrs', color: '#d03b3b',
       icon: '<circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="3.5"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/>' },
+    { id: 'admin', label: 'Admin', hint: 'Task types, intake templates and settings', url: '/admin', color: '#7a5c3e',
+      icon: '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>' },
     { id: 'docs', label: 'Technical docs', hint: 'How the apps are built, every feature and the data model', url: '/docs', color: '#52514e',
       icon: '<path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 0 3 15z"/><path d="M3 13.5A1.5 1.5 0 0 1 4.5 12H13"/><path d="M6 6h4M6 8.5h4"/>' },
   ];

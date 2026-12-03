@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
-"""Seed a local Plane instance with a mock motor-claims company: a department tree, mock
-people, an org chart, approval requests, leave requests, OKRs and a year's worth of mock clock
-in/out history, all stored in Plane.
+"""Seed a local Plane instance with a mock motor-claims company: mock people, the company's role
+map (levels, departments, roles, who holds which role), tasks and tickets, approval requests, leave
+requests, OKRs and a year's worth of mock clock in/out history, all stored in Plane and its database.
 
 Standard library only. Run from the host:
 
     python3 -I plane-app/mock/seed.py [--invite you@example.com[:ROLE]] [--workspace-name NAME --workspace-slug SLUG]
-                                      [--shifts-only] [--reset-passwords]
+                                      [--structure FILE] [--shifts-only] [--reset-passwords]
 
 What it creates (idempotent: re-running updates rather than duplicates):
   * mock accounts (sign-up through Plane's own auth), credentials in mock-users.json
   * workspace "Northwind Claims" (slug `northwind-claims`, override with --workspace-*), owned by the mock admin
-  * project "Departments" (identifier DEPT): one work item per department,
-    sub-departments as sub-work-items (parent), people as assignees
   * project "Attendance" (identifier ATT): one work item per shift. Its creation
     time is the clock in, and moving it to Done sets Plane's completed_at, which
     is the clock out. Mock shifts are back-dated through Plane's ORM (the API
     will not accept past timestamps) and tagged with the label "mock-data".
-  * table custom_org_chart in Plane's own Postgres (not a project): one row per
-    person with their manager, role and job title, written through the org-api service.
+  * the role map in Plane's own Postgres (tables custom_level, custom_department,
+    custom_role, custom_person; not a project): the company's ladder of levels, its
+    departments, the roles with the role each reports to, and who holds which role.
+    It is read from mock/structure.json (or --structure FILE) and loaded through the
+    org-api service (POST /org/api/structure/import), so the same rules apply as on
+    http://localhost/org. Reporting lines are derived from it, never stored.
+  * project "Tasks" (identifier TSK), set up by org-api (POST /org/api/tasks/setup): six
+    statuses, every member, plus the workspace's system bot user and its API key
+    (org/bootstrap_system.py in the api container). Then, through org-api like a person
+    would: the claim chain of task types (Register claim -> First survey -> Authorise
+    repair -> Settle payout -> Close claim with the customer) and three standalone types,
+    the intake template "New motor claim", three claims at different points of the chain
+    (each Done waits for org-api's scheduler to create the next task) and nine tickets
+    between people and team queues.
   * project "Approvals" (identifier APR): one work item per request; the label is
     the type, the assignee is the approver it is waiting for, decisions are
     comments, and the states are Pending / In review / Approved / Rejected.
@@ -31,7 +41,8 @@ What it creates (idempotent: re-running updates rather than duplicates):
   * --invite EMAIL[:ROLE] puts an existing Plane account into the workspace and
     every project (default role 20 = Admin) as the Head of Claims: under Maya in
     the org chart, with the Claim handling, Surveying and Workshop network team
-    leads reporting to them.
+    leads reporting to them. Without it the Head of Claims role is vacant and
+    those leads report to the role above it (Maya).
 """
 
 import argparse
@@ -57,8 +68,6 @@ BASE = os.environ.get("PLANE_URL", "http://localhost").rstrip("/")
 # workshops bid for the repair with quotes, and the Head of Claims awards the best bid.
 # --workspace-name / --workspace-slug override these (for example with the real company name).
 WORKSPACE = {"name": "Northwind Claims", "slug": "northwind-claims"}
-DEPT_PROJECT = {"name": "Departments", "identifier": "DEPT",
-                "description": "Org chart. Each work item is a department; sub-work-items are sub-departments; assignees are the people in it."}
 ATT_PROJECT = {"name": "Attendance", "identifier": "ATT",
                "description": "Clock in / out. One work item per shift: created = clock in, moved to Done = clock out (completed_at). Written by http://localhost/clock."}
 APR_PROJECT = {"name": "Approvals", "identifier": "APR",
@@ -75,26 +84,66 @@ LEAVE_PROJECT = {"name": "Leave and absence", "identifier": "LVE",
 SEED_LABEL = "mock-data"
 ROLE_ADMIN, ROLE_MEMBER = 20, 15
 
-# Reporting lines: (person, reports to, role, job title). "you" is the account passed with --invite:
-# the Head of Claims, under Maya, with the three claims teams reporting to them. Without --invite
-# those teams report straight to Maya.
-ORG_CHART = [
-    ("maya", None, "Executive", "Managing Director"),
-    ("you", "maya", "Manager", "Head of Claims"),
-    ("carol", "you", "Manager", "Claims Team Lead"),
-    ("bob", "carol", "Individual contributor", "Claim Handler"),
-    ("grace", "carol", "Individual contributor", "Claim Handler"),
-    ("alice", "you", "Manager", "Chief Surveyor"),
-    ("elena", "alice", "Individual contributor", "Motor Surveyor"),
-    ("henry", "alice", "Individual contributor", "Motor Surveyor"),
-    ("david", "you", "Manager", "Workshop Network Manager"),
-    ("farid", "david", "Individual contributor", "Repair Coordinator"),
-    ("ines", "maya", "Manager", "Finance & Payouts Manager"),
-    ("kwame", "ines", "Individual contributor", "Payments Officer"),
-    ("nia", "maya", "Manager", "Customer Care Lead"),
-]
-YOU_FALLBACK_MANAGER = "maya"  # who "you"'s reports report to when the seed runs without --invite
+# The role map (levels, departments, roles, who holds which role) is not in this file: it is
+# mock/structure.json, loaded through org-api. "you" in its people list is the account passed with
+# --invite: the Head of Claims. Without --invite that role is vacant, so the three claims team
+# leads report to the role above it (Maya). Reporting lines are read back from GET /org/api/chart.
+STRUCTURE_FILE = os.path.join(HERE, "structure.json")
 # Request types: (label, levels of approval up the reporting line, label colour)
+# Tasks (project TSK, created by org-api). A motor claim runs through a chain of task types: when
+# one is Done, org-api creates the next one for the lead of its default team.
+#   (name, default team, default priority, turnaround in working days, next type, description)
+TASK_TYPES = [
+    ("Register claim", "Claim handling", "medium", 1, "First survey", "Check the policy, open the claim file and confirm cover."),
+    ("First survey", "Surveying", "high", 3, "Authorise repair", "Inspect the vehicle and write the survey report."),
+    ("Authorise repair", "Workshop network", "medium", 2, "Settle payout", "Agree the estimate with the workshop and authorise the repair."),
+    ("Settle payout", "Finance & payouts", "high", 2, "Close claim with the customer", "Pay the workshop or the customer."),
+    ("Close claim with the customer", "Customer care", "low", 1, None, "Confirm with the customer that the claim is settled."),
+    ("Customer callback", "Customer care", "medium", 1, None, "Call a customer back."),
+    ("Workshop audit", "Workshop network", "low", 10, None, "Visit a partner workshop and check its repairs."),
+    ("Payroll query", "People", "medium", 2, None, "A question about pay or payslips."),
+]
+# Types the scheduler creates by itself, one ticket per week or month (org-api's slow pass).
+RECURRING_TYPES = {"Workshop audit": "monthly"}
+# Saved filters of the Tasks page: (person, name, filter, pinned to the home page).
+SAVED_FILTERS = [
+    ("carol", "My team's overdue", {"view": "team", "overdue": "1"}, True),
+    ("carol", "Unassigned in my team", {"view": "team", "owner": "none"}, True),
+    ("maya", "Everything overdue", {"view": "all", "overdue": "1"}, True),
+    ("grace", "Tickets I wait for", {"view": "waiting"}, True),
+]
+INTAKE_TEMPLATES = [
+    {"name": "New motor claim", "description": "A new claim: creates the claim record and its first task.",
+     "title_pattern": "Claim {reference}: {customer}", "first": ["Register claim"],
+     "fields": [{"key": "reference", "label": "Claim reference", "required": True},
+                {"key": "customer", "label": "Customer", "required": True},
+                {"key": "vehicle", "label": "Vehicle"},
+                {"key": "incident", "label": "What happened"}]},
+]
+# Claims entered through the intake form. `advance` = how many tasks of the chain are already Done
+# (each Done makes org-api create the next task); `then` = status given to the task that is open now.
+MOCK_CLAIMS = [
+    {"by": "nia", "advance": 0, "then": None,
+     "values": {"reference": "NW-2041", "customer": "Amara Diallo", "vehicle": "Toyota Corolla 2019, white", "incident": "Rear-ended at a junction"}},
+    {"by": "grace", "advance": 1, "then": "in_progress",
+     "values": {"reference": "NW-2038", "customer": "Jonas Weber", "vehicle": "VW Golf 2021, grey", "incident": "Hail damage to roof and bonnet"}},
+    {"by": "nia", "advance": 2, "then": None,
+     "values": {"reference": "NW-2035", "customer": "Lucia Marino", "vehicle": "Fiat 500 2020, red", "incident": "Scraped a bollard, left door"}},
+]
+# Tickets from one person to another (or to a team queue when owner is None).
+#   (creator, name, type or None, owner or None, status, deadline in days from today or None, priority or None, blocked reason)
+MOCK_TICKETS = [
+    ("carol", "Call Mr Weber back about the courtesy car", "Customer callback", "grace", "todo", 1, None, None),
+    ("grace", "Chase the police report for NW-2041", None, None, "backlog", 3, "high", None),
+    ("nia", "Customer asks for a copy of the survey report (NW-2035)", "Customer callback", None, "backlog", 1, None, None),
+    ("david", "Workshop audit: Eastside Motors", "Workshop audit", "farid", "in_progress", 9, None, None),
+    ("ines", "Reconcile October workshop payouts", None, "kwame", "in_progress", -2, "high", None),
+    ("priya", "Update the leave policy page", None, None, "backlog", 10, "low", None),
+    ("alice", "Re-inspect the Corolla at Eastside Motors", None, "henry", "blocked", 2, None, "Waiting for the workshop to strip the bumper"),
+    ("alice", "Photos for the NW-2035 survey report", None, "henry", "done", 0, None, None),
+    ("maya", "Monthly claims backlog report", None, "carol", "todo", 4, "high", None),
+]
+
 APPROVAL_TYPES = [("Repair award", 2, "#2a78d6"), ("Supplementary estimate", 2, "#eda100"),
                   ("Payout above authority", "all", "#d03b3b"), ("Expense", 1, "#1baf7a"),
                   ("Purchase", 2, "#6250d6"), ("Other", "all", "#898781")]
@@ -166,9 +215,11 @@ PEOPLE = [
     {"key": "ines", "first": "Ines", "last": "Moreau", "email": "ines.moreau@example.com"},
     {"key": "kwame", "first": "Kwame", "last": "Mensah", "email": "kwame.mensah@example.com"},
     {"key": "nia", "first": "Nia", "last": "Thompson", "email": "nia.thompson@example.com"},
+    {"key": "priya", "first": "Priya", "last": "Nair", "email": "priya.nair@example.com"},  # HR Manager: may edit the chart
 ]
 
-# name, people (keys), children
+# The OKR modules: name, people (keys), children. (The departments themselves, and who is in
+# which, are in structure.json; the OKR page keeps one module per top-level department.)
 DEPARTMENTS = [
     ("Claims", ["you"], [  # "you" = the --invite account, Head of Claims
         ("Claim handling", ["carol", "bob", "grace"], []),
@@ -177,6 +228,7 @@ DEPARTMENTS = [
     ]),
     ("Finance & payouts", ["ines", "kwame"], []),
     ("Customer care", ["nia"], []),
+    ("People", ["priya"], []),
     ("Executive office", ["maya"], []),
 ]
 
@@ -195,6 +247,7 @@ CLOCK_PROFILES = {
     "ines": dict(last=0, span=60),
     "kwame": dict(last=425, span=30),             # ~14 months silent                  -> flagged
     "nia": dict(last=0, span=45),
+    "priya": dict(last=0, span=60),
 }
 
 
@@ -207,7 +260,7 @@ OKR_PROJECT = {"name": "OKRs", "identifier": "OKR", "cycle_view": True, "module_
 OKR_LEVELS = [("Company", "#d03b3b"), ("Department", "#2a78d6"), ("Individual", "#1baf7a")]
 OKR_KR_LABEL = ("Key result", "#eda100")
 OKR_STATES = {"backlog": "Draft", "unstarted": "Active", "started": "In progress", "completed": "Closed", "cancelled": "Dropped"}
-DEPARTMENT_LEADS = {"Claims": "you", "Finance & payouts": "ines", "Customer care": "nia", "Executive office": "maya"}
+DEPARTMENT_LEADS = {"Claims": "you", "Finance & payouts": "ines", "Customer care": "nia", "People": "priya", "Executive office": "maya"}
 # Objectives in order (parents before children). aligned_to: key of the parent objective, or a tuple of
 # fallbacks (the first that exists wins). krs: (title, start, target, unit, [(check-in value, note), ...]).
 # "current" overrides the Current value of a KR that has no check-ins.
@@ -416,16 +469,27 @@ def pace_auth():
     _auth_calls.append(time.time())
 
 
+def auth_form_paced(session, path, email, password):
+    """One sign-in or sign-up attempt, paced; when Plane still answers RATE_LIMIT_EXCEEDED (someone
+    else signed in from this machine in the same minute), wait out the window and try once more."""
+    pace_auth()
+    ok, err = session.auth_form(path, email, password)
+    if not ok and "RATE_LIMIT" in str(err):
+        log("  (rate limited by Plane; waiting 62s and trying again)")
+        time.sleep(62)
+        _auth_calls[:] = [time.time()]
+        ok, err = session.auth_form(path, email, password)
+    return ok, err
+
+
 def sign_in_or_up(person, password, known):
     """Return an authenticated Session for the person, creating the account if needed.
     `known` says the account was created by an earlier run, so sign-in is tried first."""
     s = Session(person["key"])
     first, second = ("/auth/sign-in/", "/auth/sign-up/") if known else ("/auth/sign-up/", "/auth/sign-in/")
-    pace_auth()
-    ok, err = s.auth_form(first, person["email"], password)
+    ok, err = auth_form_paced(s, first, person["email"], password)
     if not ok:
-        pace_auth()
-        ok, err2 = s.auth_form(second, person["email"], password)
+        ok, err2 = auth_form_paced(s, second, person["email"], password)
         if not ok:
             raise RuntimeError(
                 f"could not sign in or sign up as {person['email']} ({err}; {err2}). "
@@ -542,8 +606,8 @@ def ensure_project(admin, slug, spec, adopt_sample=False):
     projects = as_list(admin.json("GET", f"/api/workspaces/{slug}/projects/"))
     found = next((p for p in projects if p["identifier"] == spec["identifier"]), None)
     if not found and adopt_sample:
-        # Plane seeds every new workspace with a sample project named after it ("Departments", DEPAR).
-        # Adopt it so the workspace has one Departments project, with the identifier the pages look for.
+        # Plane seeds every new workspace with a sample project named after it. A caller that passes
+        # adopt_sample takes that project over (name, identifier, description) and empties it.
         found = next((p for p in projects if p["name"].lower() in (spec["name"].lower(), WORKSPACE["name"].lower())), None)
         if found:
             found = admin.json("PATCH", f"/api/workspaces/{slug}/projects/{found['id']}/",
@@ -553,7 +617,7 @@ def ensure_project(admin, slug, spec, adopt_sample=False):
             for issue in sample:
                 admin.json("DELETE", f"/api/workspaces/{slug}/projects/{found['id']}/issues/{issue['id']}/", ok=(200, 204))
             if sample:
-                log(f"  removed {len(sample)} sample work item(s) so only departments remain")
+                log(f"  removed {len(sample)} sample work item(s)")
     if found:
         views = {k: spec[k] for k in ("cycle_view", "module_view") if k in spec and found.get(k) != spec[k]}
         if views:
@@ -617,19 +681,61 @@ def ensure_states(admin, slug, project_id, names_by_group, default_name):
 
 # --------------------------------------------------------------------------- org chart
 
-def org_chart_rows(you):
-    """ORG_CHART (person, manager, role, title) with the "you" placeholder resolved: present when
-    --invite gave an account, else removed and their reports moved to YOU_FALLBACK_MANAGER."""
-    rows = []
-    for key, manager, role, title in ORG_CHART:
+def load_structure_file(path, people_by_key, you):
+    """The structure document for org-api, from structure.json. Entries of its "people" list name a
+    mock person by key ("person": "bob"; "you" is the --invite account) or give full_name and email
+    themselves. A key that is not present in this run ("you" without --invite) is left out, which
+    leaves that role vacant."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"cannot read the structure file {path}: {exc}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("levels"), list):
+        raise RuntimeError(f"{path} is not a structure document: it needs a \"levels\" list")
+    out = {k: v for k, v in doc.items() if not k.startswith("_")}
+    placed = []
+    for entry in doc.get("people") or []:
+        key = entry.get("person")
+        if not key:
+            placed.append(entry)
+            continue
         if key == "you":
             if you:
-                rows.append((key, manager, role, title))
+                placed.append({"full_name": you["name"], "email": you["email"], "user_id": you["id"], "role": entry.get("role")})
             continue
-        if manager == "you" and not you:
-            manager = YOU_FALLBACK_MANAGER
-        rows.append((key, manager, role, title))
-    return rows
+        person = people_by_key.get(key)
+        if not person:
+            raise RuntimeError(f"{path}: \"person\": \"{key}\" is not one of the mock people in seed.py")
+        placed.append({"full_name": f"{person['first']} {person['last']}", "email": person["email"],
+                       "user_id": person["id"], "role": entry.get("role")})
+    out["people"] = placed
+    return out
+
+
+def ensure_structure(admin, slug, doc):
+    """Load the role map through org-api (POST /org/api/structure/import): levels, departments and
+    roles are matched by name and people by login, so a second run changes nothing."""
+    try:
+        result = admin.json("POST", f"/org/api/structure/import?workspace={slug}", {"structure": doc})
+    except RuntimeError as exc:
+        if "-> 4" in str(exc):  # org-api answered: a rule in the file is broken, show its message
+            raise
+        raise RuntimeError("the org-api service is not reachable (" + str(exc)[:120] + "). Start it with: "
+                           "docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d org-api")
+    created = result.get("created") or {}
+    log("  role map: " + (", ".join(f"{n} new {k}" for k, n in created.items() if n) or "nothing new")
+        + f" (of {len(doc['levels'])} levels, {len(doc.get('departments') or [])} departments, "
+          f"{len(doc.get('roles') or [])} roles, {len(doc['people'])} people in the file)")
+
+
+def chart_rows(admin, slug, people):
+    """(person key, manager key, class, role name) for everyone in the chart who has a login, read back
+    from org-api, so the mock requests follow the same derived reporting lines the pages show."""
+    key_of = {p["id"]: key for key, p in people.items()}
+    chart = admin.json("GET", f"/org/api/chart?workspace={slug}")
+    return [(key_of[p["user_id"]], key_of.get(p.get("manager_user_id")), p.get("role"), p.get("title"))
+            for p in chart.get("people", []) if p["user_id"] in key_of]
 
 
 def manager_of(rows):
@@ -646,27 +752,174 @@ def chain_keys(requester_key, levels, rows):
     return chain
 
 
-def ensure_org_chart(admin, slug, people, rows):
-    """Reporting lines in the custom_org_chart table of Plane's Postgres, written through the
-    org-api service (/org/api/), so the same validation applies as on http://localhost/org."""
-    try:
-        current = admin.json("GET", f"/org/api/chart?workspace={slug}")
-    except RuntimeError as exc:
-        raise RuntimeError("the org-api service is not reachable (" + str(exc)[:120] + "). Start it with: "
-                           "docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d org-api")
-    have = {p["user_id"]: p for p in current.get("people", [])}
-    role_of = {"Executive": "executive", "Manager": "manager", "Individual contributor": "individual_contributor"}
-    written = 0
-    for key, manager, role, title in rows:
-        person = people[key]
-        manager_id = people[manager]["id"] if manager else None
-        row = have.get(person["id"])
-        if row and row.get("manager_user_id") == manager_id and row.get("role") == role_of[role] and (row.get("title") or None) == title:
+# --------------------------------------------------------------------------- tasks (org-api)
+
+def org(session, method, path, payload=None, slug=None, ok=(200, 201)):
+    """One call to org-api for the mock workspace."""
+    sep = "&" if "?" in path else "?"
+    return session.json(method, f"/org/api{path}{sep}workspace={slug or WORKSPACE['slug']}", payload, ok=ok)
+
+
+def ensure_system_user(slug):
+    """The workspace's system bot user and API key (plane-app/org/bootstrap_system.py, in the api container)."""
+    with open(os.path.join(PLANE_APP_DIR, "org", "bootstrap_system.py")) as fh:
+        out = django_shell(fh.read(), {"SYS_SLUG": slug, "SYS_PROJECTS": "TSK,ATT"})
+    for line in out.splitlines():
+        log("  " + line.strip())
+
+
+def ensure_task_setup(admin, slug):
+    result = org(admin, "POST", "/tasks/setup", {}, slug)
+    log("  tasks project: " + ("; ".join(result["done"]) or "already set up") + f" ({result['project']['identifier']})")
+    ensure_system_user(slug)
+    meta = org(admin, "GET", "/tasks/meta", slug=slug)
+    if not meta["ready"] or not meta["system_user"]:
+        raise RuntimeError(f"tasks are not ready after setup: missing statuses {meta['missing_statuses']}, system user {meta['system_user']}")
+    return meta
+
+
+def ensure_task_types(admin, slug, meta):
+    dept = {d["name"]: d["id"] for d in meta["departments"]}
+    have = {t["name"]: t for t in org(admin, "GET", "/task-types", slug=slug)["types"] if not t["retired_at"]}
+    created = 0
+    for name, team, priority, days, _next, text in TASK_TYPES:
+        if name not in have:
+            have[name] = org(admin, "POST", "/task-types", {
+                "name": name, "description": text, "default_department_id": dept.get(team), "default_priority": priority,
+                "turnaround_days": days}, slug)["type"]
+            created += 1
+    linked = 0
+    for name, _team, _priority, _days, nxt, _text in TASK_TYPES:
+        want = have[nxt]["id"] if nxt else None
+        if have[name]["next_type_id"] != want:
+            have[name] = org(admin, "PATCH", f"/task-types/{have[name]['id']}", {"next_type_id": want}, slug)["type"]
+            linked += 1
+    recurring = 0
+    for name, every in RECURRING_TYPES.items():
+        if have[name]["recurrence"] != every:
+            have[name] = org(admin, "PATCH", f"/task-types/{have[name]['id']}", {"recurrence": every}, slug)["type"]
+            recurring += 1
+    log(f"  task types: {created} created, {linked} chain link(s) set, {recurring} made recurring, {len(TASK_TYPES)} in the seed")
+    return have
+
+
+def ensure_intake_templates(admin, slug, types):
+    have = {t["name"]: t for t in org(admin, "GET", "/intake-templates", slug=slug)["templates"]}
+    created = updated = 0
+    for spec in INTAKE_TEMPLATES:
+        if spec["name"] not in have:
+            have[spec["name"]] = org(admin, "POST", "/intake-templates", {
+                "name": spec["name"], "description": spec["description"], "title_pattern": spec["title_pattern"],
+                "fields": spec["fields"], "first_type_ids": [types[n]["id"] for n in spec["first"]]}, slug)["template"]
+            created += 1
             continue
-        admin.json("POST", f"/org/api/people?workspace={slug}",
-                   {"user_id": person["id"], "manager_user_id": manager_id, "role": role_of[role], "title": title})
-        written += 1
-    log(f"  org chart table: {written} row(s) written, {len(rows) - written} unchanged")
+        # an older run (or a hand-made template of the same name) may differ from the seed: bring it in line
+        now, want = have[spec["name"]], {"description": spec["description"], "title_pattern": spec["title_pattern"],
+                                         "fields": [{"required": False, **f} for f in spec["fields"]],
+                                         "first_type_ids": [types[n]["id"] for n in spec["first"]]}
+        diff = {k: v for k, v in want.items() if now.get(k) != v}
+        if diff:
+            have[spec["name"]] = org(admin, "PATCH", f"/intake-templates/{now['id']}", diff, slug)["template"]
+            updated += 1
+    log(f"  intake templates: {created} created, {updated} brought in line, {len(INTAKE_TEMPLATES)} in the seed")
+    return have
+
+
+def ensure_saved_filters(sessions, slug):
+    created = 0
+    for who, name, spec, pinned in SAVED_FILTERS:
+        have = {f["name"] for f in org(sessions[who], "GET", "/filters", slug=slug)["filters"]}
+        if name not in have:
+            org(sessions[who], "POST", "/filters", {"name": name, "filter": {k: v for k, v in spec.items() if v}, "pinned": pinned}, slug)
+            created += 1
+    log(f"  saved filters: {created} created, {len(SAVED_FILTERS)} in the seed")
+
+
+def run_rules(admin, slug):
+    """org-api's slow pass, now instead of within five minutes: this month's recurring ticket,
+    escalation of the overdue ticket, due-tomorrow and overdue notifications."""
+    ran = org(admin, "POST", "/rules/run", {}, slug)["ran"]
+    log("  rules run now: " + ", ".join(f"{k} {v}" for k, v in ran.items()))
+
+
+def wait_for_next(session, slug, task_id, seconds=90):
+    """The task org-api's scheduler creates after `task_id` was set to Done (None when it never came)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        detail = org(session, "GET", f"/tasks/{task_id}", slug=slug)
+        if detail["next"]:
+            return detail["next"]
+        time.sleep(3)
+    return None
+
+
+def ensure_claims(sessions, slug, templates, people):
+    """Mock claims through the intake form, each advanced along the chain by the people who own its tasks."""
+    admin = sessions["maya"]
+    key_of = {p["id"]: key for key, p in people.items()}
+    template = templates["New motor claim"]
+    created = 0
+    for claim in MOCK_CLAIMS:
+        ref = claim["values"]["reference"]
+        found = org(admin, "GET", f"/tasks?view=all&parents=1&q={urllib.parse.quote(ref)}", slug=slug)["tasks"]
+        if any(t["is_parent"] for t in found):
+            continue
+        made = org(sessions[claim["by"]], "POST", f"/intake-templates/{template['id']}/submit", {"values": claim["values"]}, slug)
+        created += 1
+        task = made["tasks"][0]
+        for _ in range(claim["advance"]):
+            actor = sessions.get(key_of.get(task["owner_user_id"]), admin)
+            org(actor, "PATCH", f"/tasks/{task['id']}", {"status": "in_progress"}, slug)
+            org(actor, "PATCH", f"/tasks/{task['id']}", {"status": "done"}, slug)
+            nxt = wait_for_next(actor, slug, task["id"])
+            if not nxt:
+                log(f"  ! {made['parent']['key']}: no follow-up after \"{task['name']}\" within 90 s "
+                    "(is the org-api scheduler running, and Plane's worker container?)")
+                break
+            task = nxt
+        else:
+            if claim["then"]:
+                actor = sessions.get(key_of.get(task["owner_user_id"]), admin)
+                org(actor, "PATCH", f"/tasks/{task['id']}", {"status": claim["then"]}, slug)
+        log(f"  claim {made['parent']['key']} \"{made['parent']['name']}\": now at \"{task['name']}\"")
+    log(f"  claims: {created} created, {len(MOCK_CLAIMS)} in the seed")
+
+
+def ensure_tickets(sessions, slug, types, people, today):
+    admin = sessions["maya"]
+    existing = {t["name"] for t in org(admin, "GET", "/tasks?view=all", slug=slug)["tasks"]}
+    created = 0
+    for creator, name, type_name, owner, status, due, priority, blocked in MOCK_TICKETS:
+        if name in existing:
+            continue
+        body = {"name": name, "confirm": True}
+        if type_name:
+            body["type_id"] = types[type_name]["id"]
+        if owner:
+            body["owner_user_id"] = people[owner]["id"]
+        if due is not None:
+            body["deadline"] = (today + timedelta(days=due)).isoformat()
+        if priority:
+            body["priority"] = priority
+        try:
+            task = org(sessions[creator], "POST", "/tasks", body, slug)["task"]
+        except RuntimeError as exc:
+            if "on approved leave" not in str(exc):
+                raise
+            # the owner is off today (the mock leave is relative to today): the ticket waits in the queue instead
+            log(f"  \"{name}\": {people[owner]['name']} is on approved leave today, left in the team queue")
+            body.pop("owner_user_id")
+            owner, status = None, "backlog"
+            task = org(sessions[creator], "POST", "/tasks", body, slug)["task"]
+        created += 1
+        actor = sessions[owner] if owner else sessions[creator]
+        steps = {"in_progress": ["in_progress"], "blocked": ["in_progress", "blocked"], "done": ["in_progress", "done"]}.get(status, [])
+        for step in steps:
+            body = {"status": step}
+            if step == "blocked" and blocked:
+                body["blocked_reason"] = blocked
+            org(actor, "PATCH", f"/tasks/{task['id']}", body, slug)
+    log(f"  tickets: {created} created, {len(MOCK_TICKETS)} in the seed")
 
 
 # --------------------------------------------------------------------------- approval requests
@@ -930,42 +1183,6 @@ def ensure_okrs(sessions, slug, project_id, labels, states, cycles, modules, peo
         f"{sum(len(v) for v in to_cycle.values())} work item(s) placed in periods")
 
 
-# --------------------------------------------------------------------------- departments
-
-def ensure_departments(admin, slug, project_id, people_by_key):
-    existing = {(i["name"], i.get("parent_id")): i for i in list_issues(admin, slug, project_id)}
-    created = 0
-
-    def ensure(name, keys, children, parent_id):
-        nonlocal created
-        keys = [k for k in keys if k in people_by_key]
-        assignee_ids = [people_by_key[k]["id"] for k in keys]
-        names = ", ".join(f"{people_by_key[k]['first']} {people_by_key[k]['last']}".strip() for k in keys) or "nobody yet"
-        kind = "Sub-department" if parent_id else "Department"
-        payload = {
-            "name": name,
-            "parent_id": parent_id,
-            "assignee_ids": assignee_ids,
-            "description_html": f"<p><strong>{kind}.</strong> People: {names}.</p>"
-                                f"<p>Sub-departments are the sub-work-items of this item; "
-                                f"people in the department are its assignees.</p>",
-        }
-        issue = existing.get((name, parent_id))
-        if issue:
-            admin.json("PATCH", f"/api/workspaces/{slug}/projects/{project_id}/issues/{issue['id']}/",
-                       {"assignee_ids": assignee_ids}, ok=(200, 201, 204))
-        else:
-            issue = admin.json("POST", f"/api/workspaces/{slug}/projects/{project_id}/issues/", payload)
-            existing[(name, parent_id)] = issue
-            created += 1
-        for child_name, child_keys, grandchildren in children:
-            ensure(child_name, child_keys, grandchildren, issue["id"])
-
-    for name, keys, children in DEPARTMENTS:
-        ensure(name, keys, children, None)
-    log(f"  departments: {created} created, {len(existing) - created} already present")
-
-
 # --------------------------------------------------------------------------- shifts (clock history)
 
 def build_shifts(people_by_key):
@@ -1061,7 +1278,11 @@ def seed_shifts(slug, people_by_key):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--invite", action="append", default=[], metavar="EMAIL[:ROLE]",
-                    help="existing Plane account to add to the workspace and both projects (role 20=admin, 15=member, 5=guest)")
+                    help="existing Plane account to add to the workspace and every project (role 20=admin, 15=member, 5=guest); "
+                         "the first one becomes the Head of Claims in the org chart")
+    ap.add_argument("--structure", default=STRUCTURE_FILE, metavar="FILE",
+                    help="the company's role map to load: levels, departments, roles and who holds which role "
+                         "(default: mock/structure.json; same format as GET /org/api/structure/export)")
     ap.add_argument("--reset-passwords", action="store_true",
                     help="first reset every mock account's password to the one in mock-users.json (via the api container)")
     ap.add_argument("--shifts-only", action="store_true",
@@ -1109,12 +1330,11 @@ def main():
     log("4/10 Projects and members")
     admin = sessions["maya"]
     members = [p for p in PEOPLE if p is not ADMIN]
-    dept = ensure_project(admin, slug, DEPT_PROJECT, adopt_sample=True)
     att = ensure_project(admin, slug, ATT_PROJECT)
     apr = ensure_project(admin, slug, APR_PROJECT)
     lve = ensure_project(admin, slug, LEAVE_PROJECT)
     okr = ensure_project(admin, slug, OKR_PROJECT)
-    projects = (dept, att, apr, lve, okr)
+    projects = (att, apr, lve, okr)
     for project in projects:
         ensure_project_members(admin, slug, project["id"], members)
     you = None
@@ -1128,12 +1348,18 @@ def main():
         people["you"] = {"id": you["id"], "name": you["name"]}
         people_by_key["you"] = {"id": you["id"], "first": you["name"], "last": ""}
 
-    log("5/10 Department tree")
-    ensure_departments(admin, slug, dept["id"], people_by_key)
+    log("5/10 Role map (levels, departments, roles and people, via org-api)")
+    ensure_structure(admin, slug, load_structure_file(args.structure, people_by_key, you))
+    rows = chart_rows(admin, slug, people)
 
-    log("6/10 Org chart (custom_org_chart table in Plane's database, via org-api)")
-    rows = org_chart_rows(you)
-    ensure_org_chart(admin, slug, people, rows)
+    log("6/10 Tasks (project TSK, system user, task types, intake template, claims, tickets, saved filters, rules, via org-api)")
+    task_meta = ensure_task_setup(admin, slug)
+    task_types = ensure_task_types(admin, slug, task_meta)
+    templates = ensure_intake_templates(admin, slug, task_types)
+    ensure_claims(sessions, slug, templates, people)
+    ensure_tickets(sessions, slug, task_types, people, date.today())
+    ensure_saved_filters(sessions, slug)
+    run_rules(admin, slug)
 
     log("7/10 Approval requests")
     type_labels = ensure_labels(admin, slug, apr["id"], [(name, color) for name, _, color in APPROVAL_TYPES])
@@ -1157,9 +1383,9 @@ def main():
 
     log("")
     log(f"Done. Workspace: {BASE}/{slug}")
-    log(f"  Departments: {BASE}/{slug}/projects/{dept['id']}/issues/")
     log(f"  Attendance:  {BASE}/{slug}/projects/{att['id']}/issues/")
-    log(f"  Org chart:   {BASE}/org  (table custom_org_chart)")
+    log(f"  Org chart:   {BASE}/org  (role map tables custom_level, custom_department, custom_role, custom_person)")
+    log(f"  Tasks:       {BASE}/tasks  (project TSK; task types and intake templates on {BASE}/admin)")
     log(f"  Approvals:   {BASE}/{slug}/projects/{apr['id']}/issues/")
     log(f"  Leave:       {BASE}/{slug}/projects/{lve['id']}/issues/")
     log(f"  OKRs:        {BASE}/{slug}/projects/{okr['id']}/issues/")

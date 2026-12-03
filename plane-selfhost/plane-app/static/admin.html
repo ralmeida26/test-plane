@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin</title>
+  <link rel="stylesheet" href="/apps/lib.css">
+  <style>
+    /* Page-specific only; tokens, cards, tabs, tables and dialogs are in /apps/lib.css. */
+    .tabs { margin-bottom: 1rem; }
+    .toolbar label { margin: 0; }
+    .section + .section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+    .section > p, .tpl p { margin: 0 0 0.6rem; max-width: 62rem; }
+    .said { padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--good-soft); margin: 0 0 1rem; min-height: 0; }
+    .said.error { background: var(--critical-soft); border: 1px solid var(--critical); color: var(--ink); }
+    .said ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+    .warnbox { padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--warn-soft); margin: 0 0 0.75rem; max-width: 62rem; }
+    td.actions { white-space: nowrap; }
+    td.actions button { margin-right: 0.25rem; }
+    td.desc { min-width: 14rem; }
+    td.name { font-weight: 600; min-width: 9rem; }
+    .mono, .copyrow input, .copyrow textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.82rem; }
+    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.25rem; margin: 0.5rem 0 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    .facts dd .badge { margin-right: 0.35rem; }
+    .checks label, label.check { display: flex; gap: 0.5rem; align-items: center; color: var(--ink); font-size: inherit; margin: 0.3rem 0; }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    legend { padding: 0.6rem 0 0.2rem; font-size: 0.85rem; color: var(--ink-2); }
+
+    /* Set up */
+    .checklist { list-style: none; margin: 0 0 0.9rem; padding: 0; }
+    .checklist li { display: grid; grid-template-columns: 9.5rem 5rem minmax(0, 1fr); gap: 0.25rem 0.75rem; padding: 0.55rem 0; border-bottom: 1px solid var(--border); align-items: baseline; }
+    .checklist .what { font-weight: 600; }
+    .copyrow { display: flex; gap: 0.5rem; align-items: flex-start; }
+    .copyrow input, .copyrow textarea { flex: 1 1 auto; min-width: 0; }
+    .copyrow textarea { white-space: pre; overflow: auto; }
+    .copy .muted { font-size: 0.85rem; min-height: 1.2em; }
+
+    /* Task types */
+    .chains { margin: 0 0 0.5rem; padding-left: 1.2rem; }
+    .chains li { padding: 0.15rem 0; }
+
+    /* Intake templates */
+    .tpl { border: 1px solid var(--border); border-radius: 10px; padding: 0.9rem 1.1rem; margin-top: 0.75rem; }
+    .tpl h3 { margin: 0 0 0.2rem; }
+    .tpl details { margin-top: 0.75rem; }
+    .tpl summary { cursor: pointer; color: var(--accent); font-weight: 500; }
+    .fieldlist { list-style: none; margin: 0; padding: 0; }
+    .fieldlist li { padding: 0.1rem 0; }
+    .fieldhead, .fieldrow { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(8rem, 1.5fr) 6rem 9.5rem; gap: 0.4rem 0.5rem; align-items: center; }
+    .fieldhead { font-size: 0.78rem; color: var(--muted); }
+    .fieldrow { padding: 0.25rem 0; }
+    .fieldrow .rowbtns { display: flex; gap: 0.25rem; }
+    .fieldrow label.check { margin: 0; }
+    .preview { margin-top: 0.3rem; font-size: 0.88rem; }
+    .preview b { font-weight: 600; }
+
+    /* Settings */
+    .setting { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(12rem, 1fr); gap: 0.25rem 1.5rem; padding: 0.8rem 0; border-bottom: 1px solid var(--border); align-items: start; }
+    .setting label { margin: 0 0 0.15rem; font-size: 0.95rem; color: var(--ink); font-weight: 600; }
+    .setting input, .setting select { max-width: 16rem; }
+    .setgroup { margin-top: 1.25rem; }
+    .setgroup h3 { margin: 0 0 0.15rem; font-size: 1rem; }
+    .setgroup > p { margin: 0; }
+    .setting .default { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; margin-top: 0.35rem; font-size: 0.85rem; color: var(--muted); }
+
+    /* Scheduled rules (Set up) */
+    .ran { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+    .ran li.failed { color: var(--critical); }
+
+    /* Audit log */
+    .filters .filter { display: inline-flex; gap: 0.4rem; align-items: center; }
+    .filters input[type="search"] { min-width: 15rem; }
+    td.nowrap { white-space: nowrap; }
+    td.what { min-width: 17rem; }
+    td.what details { margin-top: 0.25rem; }
+    td.what summary { cursor: pointer; color: var(--accent); font-weight: 500; font-size: 0.85rem; }
+    .changes { margin: 0.3rem 0 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
+
+    @media (max-width: 640px) {
+      .checklist li { grid-template-columns: minmax(0, 1fr) auto; }
+      .checklist .text { grid-column: 1 / -1; }
+      .setting { grid-template-columns: minmax(0, 1fr); }
+      .facts { grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
+      .facts dd { margin-bottom: 0.45rem; }
+      .fieldhead { display: none; }
+      .fieldrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+      .copyrow { flex-wrap: wrap; }
+      .filters input[type="search"] { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app"><h1>Admin</h1><span class="secondary" id="who"></span><nav id="nav" data-here="admin"></nav></header>
+
+  <main>
+    <section class="card center" id="gate">Loading…</section>
+    <section class="card hidden" id="app">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Admin sections"></div>
+      <div class="notice said hidden" id="said" role="status" aria-live="polite"></div>
+      <div id="panel" role="tabpanel"></div>
+      <p class="foot">Source: the <code>custom_task_type</code>, <code>custom_intake_template</code> and <code>custom_setting</code> tables in Plane's own PostgreSQL database, served by the <code>org-api</code> service; the Tasks project (<code>TSK</code>) is an ordinary Plane project. Every change made here is written to the audit trail.</p>
+    </section>
+  </main>
+
+  <script src="/apps/lib.js"></script>
+  <script>
+    const { $, el, clear } = App;
+
+    // ---- the tabs -----------------------------------------------------------------------------
+    // One line per tab: id (the #tab= value in the address), label, and the function that draws it
+    // into the panel. To add a tab (an audit log viewer, escalation, notifications): write
+    // renderX(panel) in its own block below, add its data to DATA if it reads something new, and
+    // add a line here. Nothing else knows the list of tabs.
+    const TABS = [
+      { id: 'setup', label: 'Set up', render: renderSetup },
+      { id: 'types', label: 'Task types', render: renderTypes },
+      { id: 'intake', label: 'Intake templates', render: renderIntake },
+      { id: 'settings', label: 'Settings', render: renderSettings },
+      { id: 'audit', label: 'Audit log', render: renderAudit },
+    ];
+    // What the tabs read from org-api when the page opens and after every write. load() fills state[key];
+    // a failed load leaves the earlier copy and puts the message in state.failed[key]. (The audit log
+    // is not here: it is read only when its tab is opened, see loadAudit.)
+    const DATA = {
+      meta: { what: 'the task set-up', get: () => App.org('/tasks/meta') },
+      types: { what: 'the task types', get: async () => (await App.org('/task-types')).types },
+      templates: { what: 'the intake templates', get: async () => (await App.org('/intake-templates')).templates },
+      settings: { what: 'the settings', get: () => App.org('/settings') },
+    };
+
+    const PRIORITY = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
+    const RECURRENCE = { none: 'None', weekly: 'Weekly', monthly: 'Monthly' };
+    const FIELD_KEY = /^[a-z][a-z0-9_]{0,39}$/;          // as in taskrules.py
+    const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;            // as in settings.py
+    const MANAGERS = 'workspace admins and HR (a role that may edit the org chart)';
+    // "Run the rules now": the parts of the answer of POST /rules/run, in the order rules.py runs them. [name, sentence for a count]
+    const RULES = {
+      due: ['Due and overdue notices', (n) => (n ? `Sent ${plural(n, 'due-tomorrow or overdue notice')}` : 'No new due-tomorrow or overdue notices')],
+      escalate: ['Escalation', (n) => (n ? `Escalated ${plural(n, 'ticket')}` : 'Nothing to escalate')],
+      archive: ['Archiving', (n) => (n ? `Archived ${plural(n, 'closed ticket')}` : 'Nothing to archive')],
+      recurring: ['Recurring tasks', (n) => (n ? `Created ${plural(n, 'recurring task')}` : 'No recurring task was due')],
+      shifts: ['Shift flags', (n) => (n ? `Sent ${plural(n, 'notice')} about shifts left open too long` : 'No new shift to flag')],
+      reminders: ['Clock reminders', (n) => (n ? `Sent ${plural(n, 'clock reminder')}` : 'No clock reminders to send')],
+      manager_changes: ['Manager-change notices', (n) => (n ? `Sent ${plural(n, 'manager-change notice')}` : 'No manager changes to tell anyone about')],
+    };
+    // Audit log: the filters kept in the address, the areas until org-api names them, where a row came from, and names for the keys of before / after.
+    const AUDIT_FILTERS = ['area', 'q', 'from', 'to'];
+    const AUDIT_PAGE = 50;
+    const AREAS = [{ key: 'chart', label: 'Org chart' }, { key: 'tickets', label: 'Tickets' }, { key: 'shifts', label: 'Shifts' }, { key: 'settings', label: 'Settings' }];
+    const SOURCE = { 'org-api': 'Company apps (audit trail)', plane: 'Plane (activity log)' };
+    // Settings: the groups of the Settings tab, in this order. [heading, sentence, keys]; a key in none of them goes under "Other".
+    const SETTING_GROUPS = [
+      ['Org chart', 'What the org chart pages call a step of the ladder, and how its salary limits are shown.', ['level_term', 'salary_currency', 'salary_period']],
+      ['Tasks', 'How many open tasks one person carries, and what the scheduled rules do with late and closed tickets.', ['open_task_limit', 'escalation_days', 'archive_days']],
+      ['Clock in / out', 'When an open shift is flagged, how long a manager may fix it, the reminders, and what counts as a long gap.', ['shift_flag_hours', 'shift_fix_days', 'long_gap_days', 'usual_clock_in', 'late_clock_out']],
+    ];
+    const CHANGE_LABELS = { default_department_id: 'Default team', next_type_id: 'Next type', turnaround_days: 'Turnaround (working days)', first_type_ids: 'First task type(s)',
+      reports_to_role_id: 'Reports to role', lead_role_id: 'Lead role', acting_person_id: 'Acting holder', user_id: 'Login', out_at: 'Clock out', in_at: 'Clock in', to: 'To' };
+    const CHANGE_HIDDEN = new Set(['id', 'workspace_id', 'label_id', 'created_at', 'updated_at']);
+
+    const state = {
+      tab: 'setup', ownHash: null,
+      meta: null, types: null, templates: null, settings: null,   // the last responses, see DATA
+      failed: {},                                // data set -> message, when its last load failed
+      draft: {},                                 // Settings: key -> what is typed but not saved yet
+      rules: null,                               // Set up: {at, ran} of the last "Run the rules now" of this visit
+      // Audit log: the filters (also in the address), the entries loaded so far, and `names` (id -> name, from /structure) for the details
+      audit: { area: '', q: '', from: '', to: '', entries: null, more: false, next: null, areas: null, shown: null, error: null, loading: false, seq: 0, names: null },
+      said: null,                                // {text, items, error}: one message, shown above the tab by the next render
+      back: null,                                // data-focus of the control that opened a dialog: focus returns there
+      keep: null,                                // data-focus of a button that is busy with a write: the next render focuses it again
+      fieldIds: 0,
+    };
+
+    // ---- small helpers ----------------------------------------------------------------------
+    const byName = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' });
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+    const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+    /** "A, B, C and 4 more" */
+    const someNames = (names, most = 6) => names.slice(0, most).join(', ') + (names.length > most ? ` and ${names.length - most} more` : '');
+    /** append() that skips null and flattens one level, like App.el does for children. */
+    const put = (parent, ...kids) => { for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) parent.append(k); return parent; };
+    /** A button. `focus` is its data-focus key: a button that has one gets the keyboard focus back after its dialog or a redraw. */
+    const btn = (label, run, cls = 'small', focus = null) => el('button', { class: cls, type: 'button', dataset: focus ? { focus } : null, onclick: (e) => run(e.currentTarget) }, label);
+    const nextId = () => 'f-' + (++state.fieldIds);
+
+    /** App.field with the label tied to its control. */
+    function field(label, control, hint) {
+      const box = App.field(label, control, hint);
+      if (!control.id) control.id = nextId();
+      box.firstChild.htmlFor = control.id;
+      if (hint) { box.lastChild.id = control.id + '-hint'; control.setAttribute('aria-describedby', box.lastChild.id); }
+      return box;
+    }
+    function facts(pairs) {
+      const dl = el('dl', 'facts');
+      for (const [k, v] of pairs) if (v !== null && v !== undefined) put(dl, el('dt', null, k), el('dd', null, v));
+      return dl;
+    }
+    function table(heads, rows, empty) {
+      const body = el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: heads.length, class: 'muted' }, empty || 'Nothing to show.')));
+      return el('div', 'scroll-x', el('table', null, el('thead', null, el('tr', null, heads.map((h) => (h && h.nodeType ? h : el('th', null, h))))), body));
+    }
+    const section = (title, ...kids) => put(el('section', 'section', el('h2', null, title)), ...kids);
+    const tabLink = (id, label) => el('button', { class: 'link', type: 'button', onclick: () => go(id) }, label);
+
+    /** Text another person copies: a read-only box with a Copy button. `rows` makes it a multi-line box. */
+    function copyBox(label, text, rows = 0) {
+      const id = nextId();
+      const control = rows ? el('textarea', { id, readOnly: true, rows, wrap: 'off', value: text }) : el('input', { id, type: 'text', readOnly: true, value: text });
+      control.setAttribute('spellcheck', 'false');
+      control.setAttribute('autocomplete', 'off');
+      const note = el('div', { class: 'muted', role: 'status' });
+      const copy = el('button', { class: 'small', type: 'button', 'aria-label': `Copy: ${label}`, onclick: async () => {
+        let ok = false;
+        try { await navigator.clipboard.writeText(text); ok = true; }
+        catch { try { control.focus(); control.select(); ok = document.execCommand('copy'); } catch { ok = false; } }
+        note.textContent = ok ? 'Copied.' : 'Could not copy: select the text and copy it yourself.';
+      } }, 'Copy');
+      return el('div', 'copy', el('label', { for: id }, label), el('div', 'copyrow', control, copy), note);
+    }
+
+    // ---- dialogs ------------------------------------------------------------------------------
+    const focusKey = () => { const a = document.activeElement; return (a && a.dataset && a.dataset.focus) || null; };
+    /** Focus the control with this data-focus key; the current tab when it is gone (a retired row). */
+    function focusOn(key) {
+      if (document.querySelector('dialog[open]')) return;
+      const target = key && [...document.querySelectorAll('[data-focus]')].find((n) => n.dataset.focus === key && !n.disabled);
+      (target || $('tab-' + state.tab)).focus();
+    }
+    /** App.dialog, and afterwards the keyboard focus goes back to the control that opened it. */
+    async function dialog(opts) {
+      state.back = focusKey() || state.back;
+      const result = await App.dialog(opts);
+      focusOn(state.back);
+      return result;
+    }
+    /** A question before something that cannot be taken back. `run(close)` does the write; what the server refuses shows in the dialog. */
+    const confirmDialog = ({ title, text, label, run }) => dialog({ title, body: el('div', null, [].concat(text).map((t) => el('p', 'secondary', t))), actions: [{ label, danger: true, run }] });
+
+    // ---- data ---------------------------------------------------------------------------------
+    /** Load the named data sets (all of them when none is named). Resolves to true when every one loaded. */
+    async function load(...keys) {
+      if (!keys.length) keys = Object.keys(DATA);
+      await Promise.all(keys.map(async (k) => {
+        try { state[k] = await DATA[k].get(); delete state.failed[k]; }
+        catch (e) { state.failed[k] = e.message; }
+      }));
+      return keys.every((k) => !state.failed[k]);
+    }
+    /** Show a message above the tab and draw it again (nothing is loaded). */
+    function say(said) { state.said = said; render(); }
+    /** After a successful write: load everything again and draw the current tab, with a message. */
+    async function refresh(said) { await load(); say(said); }
+    /** Disable a button while its write runs. A disabled button loses the keyboard focus, so its key is kept for the next render. */
+    function busy(button) { state.keep = state.back = button.dataset.focus || null; button.disabled = true; }
+    /** One write from a button on the page (not in a dialog): disabled while it runs; what the server refuses is shown above the tab. */
+    async function run(button, call, failed) {
+      busy(button);
+      try { await call(); }
+      catch (e) { say({ text: failed + e.message, error: true }); }
+    }
+    /** False (and a message in the panel) when a data set this tab cannot do without never loaded. */
+    function need(panel, ...keys) {
+      const bad = keys.filter((k) => state.failed[k]);
+      for (const k of bad) panel.append(el('p', { class: 'notice error', role: 'alert' }, `Could not load ${DATA[k].what}: ${state.failed[k]}` + (state[k] ? ' (showing what was loaded before)' : '')));
+      if (bad.length) panel.append(el('div', 'toolbar', btn('Try again', (b) => { busy(b); refresh(null); }, null, 'retry')));
+      return keys.every((k) => state[k]);
+    }
+
+    const liveTypes = () => (state.types || []).filter((t) => !t.retired_at).sort((a, b) => byName(a.name, b.name));
+    const typeName = (id) => { const t = (state.types || []).find((x) => x.id === id); return t ? (t.retired_at ? `${t.name} (retired)` : t.name) : 'A type that no longer exists'; };
+    const deptOptions = () => [...state.meta.departments].sort((a, b) => byName(a.name, b.name)).map((d) => ({ value: d.id, label: d.name }));
+    const deptName = (id) => (state.meta.departments.find((d) => d.id === id) || {}).name || null;
+    const turnaround = (days) => (days === null || days === undefined ? '—' : days === 0 ? 'Same day' : plural(days, 'working day'));
+
+    // ---- tabs and the URL hash ----------------------------------------------------------------
+    /** Without #tab=: Set up while something there still has to be done, Task types afterwards. */
+    const defaultTab = () => (state.meta && state.meta.ready && state.meta.system_user ? 'types' : 'setup');
+    function readHash() {
+      const h = new URLSearchParams(location.hash.replace(/^#/, '')), want = h.get('tab'), a = state.audit;
+      state.tab = TABS.some((t) => t.id === want) ? want : defaultTab();
+      if (state.tab !== 'audit') return;
+      // a link to the audit log carries its filters; anything that is not a filter value is dropped
+      const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '');
+      Object.assign(a, { area: AREAS.some((x) => x.key === h.get('area')) ? h.get('area') : '', q: (h.get('q') || '').trim().slice(0, 100), from: day(h.get('from')), to: day(h.get('to')) });
+    }
+    /** Put the tab (and, on the audit log, its filters) in the address. `replace` = no new step for the Back button. */
+    function writeHash(replace) {
+      const h = new URLSearchParams({ tab: state.tab });
+      if (state.tab === 'audit') for (const k of AUDIT_FILTERS) if (state.audit[k]) h.set(k, state.audit[k]);
+      const next = '#' + h;
+      if (location.hash === next) return;
+      if (replace) history.replaceState(null, '', next);
+      else { state.ownHash = next; location.hash = next; }
+    }
+    function go(tab) { state.tab = tab; writeHash(); render(); }
+
+    function renderTabs() {
+      const bar = $('tabs');
+      if (!bar.children.length) put(bar, TABS.map((t) => el('button', { type: 'button', role: 'tab', id: 'tab-' + t.id, 'aria-controls': 'panel', onclick: () => go(t.id) }, t.label)));
+      for (const b of bar.children) b.setAttribute('aria-selected', String(b.id === 'tab-' + state.tab));
+    }
+    function render() {
+      const panel = $('panel'), said = $('said');
+      // the focus is in what is about to be redrawn (or was on a button that is busy): put it back afterwards
+      const keep = state.keep || (panel.contains(document.activeElement) ? focusKey() || 'none' : null);
+      state.keep = null;
+      clear(panel);
+      renderTabs();
+      panel.setAttribute('aria-labelledby', 'tab-' + state.tab);
+      const m = state.said;
+      state.said = null;
+      clear(said).classList.toggle('hidden', !m);
+      said.classList.toggle('error', !!(m && m.error));
+      said.setAttribute('aria-live', m && m.error ? 'assertive' : 'polite');
+      if (m) put(said, m.text, m.items && m.items.length ? el('ul', null, m.items.map((i) => el('li', null, i))) : null);
+      try { TABS.find((t) => t.id === state.tab).render(panel); }
+      catch (e) { console.error(e); panel.append(el('p', { class: 'notice error', role: 'alert' }, 'Could not draw this tab: ' + e.message)); }
+      if (m) said.scrollIntoView({ block: 'nearest' });
+      if (keep) focusOn(keep);
+    }
+
+    // ---- Set up -------------------------------------------------------------------------------
+    function renderSetup(panel) {
+      if (!need(panel, 'meta')) return;
+      const m = state.meta, slug = App.state.workspace.slug;
+      const out = m.people.filter((p) => p.user_id && !p.project_member).map((p) => p.name);
+      const noLogin = m.people.filter((p) => !p.user_id).map((p) => p.name);
+      const members = m.people.filter((p) => p.project_member).length;
+      const labels = m.statuses.map((s) => s.label).join(', ');
+      const membersOk = !!m.project && !out.length;
+      const checks = [
+        ['Tasks project', !!m.project,
+          m.project ? `The ${m.project.name} project (${m.project.identifier}) exists.` : 'There is no Tasks project (TSK) in this workspace yet.'],
+        ['Statuses', m.ready,
+          m.ready ? `All ${m.statuses.length} statuses are there: ${labels}.`
+            : m.project ? `Missing: ${m.missing_statuses.join(', ')}. Tasks cannot be used until every status is there.`
+              : `They come with the project: ${labels}.`],
+        ['Project members', membersOk,
+          !m.project ? 'Nobody yet: there is no Tasks project.'
+            : !m.people.length ? 'Nobody is in the org chart yet.'
+              : `${members} of ${plural(m.people.length, 'person', 'people')} in the org chart ${members === 1 ? 'is a member' : 'are members'} of the Tasks project.`
+                + (out.length ? ` Not a member yet: ${someNames(out)}.` : '')
+                + (noLogin.length ? ` No Plane login, so cannot be a member: ${someNames(noLogin)}.` : '')
+                + ' Only a member of the project can own a task.'],
+        ['System user', m.system_user,
+          m.system_user ? 'The system user is set up.' : 'The system user is not set up yet (see below).'],
+      ];
+      const summary = !m.ready ? 'Tasks are not set up in this workspace yet.'
+        : membersOk && m.system_user ? 'Tasks are set up in this workspace.'
+          : 'Tasks work in this workspace, but the set-up is not complete.';
+      const setupBtn = btn('Set up tasks', (b) => run(b, async () => {
+        const r = await App.org('/tasks/setup', { method: 'POST', body: {} });
+        await refresh(r.done.length ? { text: 'Set up tasks:', items: r.done.map(cap) } : { text: 'Everything was already in place.' });
+      }, 'Could not set up tasks: '), 'primary', 'setup');
+
+      const blocked = !m.ready ? 'Tasks are not set up yet: the rules need the Tasks project.' : !m.system_user ? 'The system user is not set up yet: the rules run as that user.' : null;
+      const rulesBtn = el('button', { type: 'button', disabled: !!blocked, dataset: { focus: 'rules' }, onclick: () => run(rulesBtn, async () => {
+        const r = await App.org('/rules/run', { method: 'POST' });
+        state.rules = { at: new Date().toISOString(), ran: r.ran || {} };
+        await refresh(null);
+      }, 'Could not run the rules: ') }, 'Run the rules now');
+
+      put(panel,
+        section('Tasks in this workspace',
+          el('p', null, summary),
+          el('ul', 'checklist', checks.map(([what, ok, text]) => el('li', null,
+            el('span', 'what', what), el('span', null, el('span', ok ? 'badge good' : 'badge warn', ok ? 'Ready' : 'Not yet')), el('span', 'text secondary', text)))),
+          m.me.is_admin
+            ? [el('div', 'toolbar', setupBtn),
+               el('p', 'muted', 'Creates the Tasks project and its six statuses, and makes every workspace member (not guests) a member of the project. What is already there is left as it is, so it is safe to run again.')]
+            : el('p', 'muted', 'Only a workspace admin can set up tasks.')),
+        section('System user',
+          el('p', 'secondary', 'The system user is the account org-api acts as when nobody clicked: it creates the follow-up task when a task in a chain is Done, takes in intakes sent by another system, returns a leaver\'s open tasks to their team\'s queue, and runs the scheduled rules (recurring tasks, escalation, archiving). Plane\'s history shows these changes as "System".'),
+          m.system_user ? el('p', null, 'The system user is set up for this workspace.') : [
+            el('p', 'warnbox', 'The system user is not set up yet, so none of this happens in this workspace.'),
+            el('p', null, 'An operator runs this command once, from the ', el('code', null, 'plane-selfhost/'), ' folder',
+              m.project ? '' : ', after the Tasks project exists ("Set up tasks" creates it)', '. It is safe to run again.'),
+            copyBox('Command', `plane-app/org/setup-system.sh ${slug}`),
+            el('div', 'toolbar', btn('Check again', (b) => run(b, async () => {
+              await load();
+              say({ text: state.meta.system_user ? 'The system user is set up.' : 'The system user is still not set up.' });
+            }, 'Could not check: '), null, 'recheck')),
+          ]),
+        section('Scheduled rules',
+          el('p', 'secondary', 'Every five minutes org-api runs these by itself: due-tomorrow and overdue notices, escalation of overdue tickets, archiving of closed tickets, recurring tasks, flags for shifts left open too long, clock-in and clock-out reminders, and notices to people whose manager changed. "Run the rules now" runs them at once instead of waiting.'),
+          el('div', 'toolbar', rulesBtn, blocked ? el('span', 'muted', blocked) : null),
+          el('div', { role: 'status' }, state.rules ? [
+            el('p', null, `Ran the rules at ${App.fmtTime(state.rules.at)}:`),
+            el('ul', 'ran', rulesLines(state.rules.ran).map((l) => el('li', l.failed ? 'failed' : null, l.text))),
+          ] : null)));
+    }
+    /** The answer of POST /rules/run as sentences: a count per part, or "failed: ..." for a part that did not run. */
+    function rulesLines(ran) {
+      const keys = [...Object.keys(RULES).filter((k) => k in ran), ...Object.keys(ran).filter((k) => !(k in RULES))];
+      return keys.map((k) => {
+        const [name, sentence] = RULES[k] || [cap(k.replace(/_/g, ' ')), null], v = ran[k];
+        if (typeof v === 'string' && /^failed\b/i.test(v)) return { failed: true, text: `${name} failed: ${v.replace(/^failed:?\s*/i, '') || 'no details'}` };
+        return { text: typeof v === 'number' && sentence ? sentence(v) : `${name}: ${v}` };
+      });
+    }
+
+    // ---- Task types ---------------------------------------------------------------------------
+    /** Every chain as a list of types: one per type that has a next type and is not itself the next of another. */
+    function chainsOf(types) {
+      const byId = new Map(types.map((t) => [t.id, t]));
+      const followed = new Set(types.map((t) => t.next_type_id).filter((id) => byId.has(id)));
+      return types.filter((t) => byId.has(t.next_type_id) && !followed.has(t.id)).map((first) => {
+        const chain = [], seen = new Set();
+        for (let t = first; t && !seen.has(t.id); t = byId.get(t.next_type_id)) { seen.add(t.id); chain.push(t); }
+        return chain;
+      });
+    }
+    function renderTypes(panel) {
+      if (!need(panel, 'meta', 'types')) return;
+      const m = state.meta, types = liveTypes(), retired = state.types.length - types.length;
+      const chains = chainsOf(types);
+      const rows = types.map((t) => el('tr', null,
+        el('td', 'name', t.name),
+        el('td', 'desc', t.description || el('span', 'muted', '—')),
+        el('td', null, deptName(t.default_department_id) || el('span', 'muted', '—')),
+        el('td', null, PRIORITY[t.default_priority] || t.default_priority),
+        el('td', null, turnaround(t.turnaround_days)),
+        el('td', null, t.next_type_id ? typeName(t.next_type_id) : el('span', 'muted', '—')),
+        el('td', null, RECURRENCE[t.recurrence] || t.recurrence),
+        el('td', 'num', t.task_count),
+        el('td', 'actions',
+          el('button', { class: 'small', type: 'button', disabled: !m.ready, dataset: { focus: 'type-edit:' + t.id }, 'aria-label': `Edit ${t.name}`, onclick: () => typeDialog(t) }, 'Edit'),
+          el('button', { class: 'small danger', type: 'button', dataset: { focus: 'type-retire:' + t.id }, 'aria-label': `Retire ${t.name}`, onclick: () => retireType(t) }, 'Retire'))));
+      put(panel,
+        m.ready ? null : el('p', 'warnbox', 'Tasks are not set up in this workspace yet, so task types cannot be added or changed. A workspace admin does that on the ', tabLink('setup', 'Set up'), ' tab.'),
+        section('Chains',
+          el('p', 'muted', 'When a task is Done, a task of the next type is created for the lead of that type\'s default team.'),
+          chains.length ? el('ul', 'chains', chains.map((c) => el('li', null, c.map((t) => t.name).join(' → '))))
+            : el('p', 'muted', 'No chains yet. Give a task type a next type to start one.'),
+          chains.length && !m.system_user ? el('p', 'warnbox', 'Follow-up tasks are not created until the system user is set up: see the ', tabLink('setup', 'Set up'), ' tab.') : null),
+        section('Task types',
+          el('div', 'toolbar',
+            el('span', 'secondary', plural(types.length, 'task type') + (retired ? ` · ${plural(retired, 'retired type')} not shown` : '')),
+            el('span', 'spacer'),
+            el('button', { class: 'primary', type: 'button', disabled: !m.ready, dataset: { focus: 'type-add' }, onclick: () => typeDialog(null) }, 'Add a task type')),
+          table(['Name', 'Description', 'Default team', 'Default priority', 'Turnaround', 'Next type', 'Recurrence', el('th', 'num', 'Tasks'), el('th', { 'aria-label': 'Actions' })], rows, 'No task types yet.'),
+          types.some((t) => t.recurrence !== 'none') && !m.system_user ? el('p', 'warnbox', 'Recurring tasks are not created until the system user is set up: see the ', tabLink('setup', 'Set up'), ' tab.') : null,
+          el('p', 'foot', 'Turnaround is counted in working days (Monday to Friday) from the day a task is created. A weekly or monthly type gets one task for each week or month, created by the system user for the lead of the default team.')));
+    }
+    function typeDialog(t) {
+      const m = state.meta, others = liveTypes().filter((x) => !t || x.id !== t.id);
+      const name = el('input', { type: 'text', value: t ? t.name : '', maxLength: 120 });
+      const desc = el('textarea', { value: t ? t.description || '' : '', maxLength: 1000, rows: 2 });
+      const team = App.options(el('select'), [{ value: '', label: 'No default team' }, ...deptOptions()], t ? t.default_department_id || '' : '');
+      const prio = App.options(el('select'), m.priorities.map((p) => ({ value: p, label: PRIORITY[p] || p })), t ? t.default_priority : 'medium');
+      const days = el('input', { type: 'number', min: 0, max: 365, step: 1, inputMode: 'numeric', value: t && t.turnaround_days !== null ? t.turnaround_days : '' });
+      const next = App.options(el('select'), [{ value: '', label: 'None: the chain ends here' }, ...others.map((x) => ({ value: x.id, label: x.name }))], t ? t.next_type_id || '' : '');
+      const rec = App.options(el('select'), Object.entries(RECURRENCE).map(([value, label]) => ({ value, label })), t ? t.recurrence : 'none');
+      const body = el('div', null,
+        field('Name', name),
+        field('Description', desc),
+        el('div', 'fields',
+          field('Default team', team, 'A task the system creates goes to this team: to its lead, or into its queue. A next type, an intake\'s first type and a weekly or monthly type need one.'),
+          field('Default priority', prio),
+          field('Turnaround (working days)', days, 'Sets the deadline, Monday to Friday. 0 = the same day; empty = no deadline.'),
+          field('Next type', next, 'Created when a task of this type is Done.'),
+          field('Recurrence', rec, 'Weekly or monthly: one task of this type is created for each week or month, for the lead of the default team.')));
+      const shown = dialog({ title: t ? `Edit the task type "${t.name}"` : 'Add a task type', body, actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const n = name.value.trim(), raw = days.value.trim();
+        if (!n) { name.focus(); throw new Error('Type a name for the task type.'); }
+        if ((raw === '' && days.validity.badInput) || (raw !== '' && (!/^\d+$/.test(raw) || Number(raw) > 365))) {
+          days.focus();
+          throw new Error('Turnaround must be a whole number of working days from 0 to 365, or empty.');
+        }
+        const want = { name: n, description: desc.value.trim() || null, default_department_id: team.value || null, default_priority: prio.value,
+                       turnaround_days: raw === '' ? null : Number(raw), next_type_id: next.value || null, recurrence: rec.value };
+        // an edit sends only what changed, so an untouched field is never re-checked
+        const send = t ? Object.fromEntries(Object.entries(want).filter(([k, v]) => v !== (t[k] ?? null))) : want;
+        if (!Object.keys(send).length) { close(null); say({ text: `Nothing changed for the task type "${t.name}".` }); return; }
+        const r = await App.org(t ? '/task-types/' + t.id : '/task-types', { method: t ? 'PATCH' : 'POST', body: send });
+        close(true);
+        await refresh({ text: `${t ? 'Saved' : 'Added'} the task type "${r.type.name}".` });
+      } }] });
+      enterSaves(body);
+      return shown;
+    }
+    /** Enter in a one-line box presses the dialog's first button (Save). */
+    function enterSaves(body) {
+      body.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || !e.target.matches('input:not([type="checkbox"])')) return;
+        e.preventDefault();
+        body.parentNode.querySelector(':scope > .row-actions > button').click();
+      });
+    }
+    function retireType(t) {
+      const before = liveTypes().filter((x) => x.next_type_id === t.id).map((x) => `"${x.name}"`);
+      return confirmDialog({
+        title: `Retire the task type "${t.name}"?`, label: 'Retire',
+        text: [`It can no longer be chosen for new tasks. ${t.task_count ? `The ${plural(t.task_count, 'task')} of this type ${t.task_count === 1 ? 'keeps' : 'keep'} it.` : 'No task has this type.'}`,
+               before.length ? `${someNames(before)} ${before.length === 1 ? 'has' : 'have'} it as the next type: ${before.length === 1 ? 'that chain ends' : 'those chains end'} there afterwards.` : null].filter(Boolean),
+        run: async (close) => {
+          await App.org('/task-types/' + t.id, { method: 'DELETE' });
+          close(true);
+          await refresh({ text: `Retired the task type "${t.name}".` });
+        } });
+    }
+
+    // ---- Intake templates ---------------------------------------------------------------------
+    /** render_title of taskrules.py: {key} becomes the value; a name that is not a field stays as typed. */
+    const renderTitle = (pattern, values) => pattern.replace(/\{([a-z][a-z0-9_]*)\}/g, (all, key) => (key in values ? values[key] || '' : all))
+      .replace(/\s+/g, ' ').replace(/^[ :-]+|[ :-]+$/g, '').slice(0, 250);
+    /** clean_fields of taskrules.py, with the row number in the message. Rows left completely empty are dropped. */
+    function cleanFields(rows) {
+      const out = [], seen = new Set();
+      rows.forEach((r, i) => {
+        const key = r.key.trim().toLowerCase(), label = r.label.trim(), n = i + 1;
+        if (!key && !label) return;
+        if (!key) throw new Error(`Field ${n} ("${label}") needs a key.`);
+        if (!FIELD_KEY.test(key)) throw new Error(`Field ${n}: the key "${key}" must start with a letter and use only a-z, 0-9 and _ (at most 40 characters).`);
+        if (seen.has(key)) throw new Error(`Field ${n}: the key "${key}" is used twice.`);
+        if (!label || label.length > 80) throw new Error(`Field ${n}: "${key}" needs a label of at most 80 characters.`);
+        seen.add(key);
+        out.push({ key, label, required: !!r.required });
+      });
+      return out;
+    }
+    /** A key suggested from a label: "Claim reference" -> claim_reference. */
+    const keyFrom = (label) => label.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, '').slice(0, 40).replace(/_+$/, '');
+
+    /** What another system sends for this template. The key is never part of it: <key> stands in. */
+    function requestOf(t) {
+      const url = location.origin + '/org/api/intake/' + t.id;
+      const json = JSON.stringify({ reference: '<your own id for this record>', values: Object.fromEntries(t.fields.map((f) => [f.key, `<${f.label}>`])) }, null, 2);
+      const curl = [`curl -X POST "${url}" \\`, '  -H "Content-Type: application/json" \\', '  -H "X-Intake-Key: <key>" \\', `  -d '${json.replace(/'/g, "'\\''")}'`].join('\n');
+      return { url, curl, lines: curl.split('\n').length };
+    }
+    function requestGuide(t) {
+      const r = requestOf(t), must = t.fields.filter((f) => f.required).map((f) => f.key), may = t.fields.filter((f) => !f.required).map((f) => f.key);
+      return el('div', null,
+        copyBox('Endpoint (POST)', r.url),
+        copyBox('Example request', r.curl, Math.min(r.lines, 14)),
+        el('ul', 'secondary',
+          el('li', null, 'Put the template\'s key in place of ', el('code', null, '<key>'), ' and real values in place of the others.'),
+          el('li', null, el('code', null, 'reference'), ' is the other system\'s own id for the record. The same reference sent twice is refused ("This intake was already received"), so a retry cannot create a second record. Without a reference nothing is checked.'),
+          el('li', null, t.fields.length ? [must.length ? `Required in values: ${must.join(', ')}. ` : 'No value is required. ', may.length ? `Optional: ${may.join(', ')}.` : null] : 'This template has no fields, so values stays empty.'),
+          el('li', null, 'The answer is the key of the new record (for example TSK-123); a missing required value or a wrong key is refused with a message.'),
+          el('li', null, 'The address is as this browser sees it; another system uses the host name it reaches Plane by.')));
+    }
+    function renderIntake(panel) {
+      if (!need(panel, 'meta', 'templates', 'types')) return;
+      const m = state.meta, list = [...state.templates].sort((a, b) => byName(a.name, b.name)), anyType = liveTypes().length > 0;
+      put(panel,
+        section('Intake templates',
+          el('p', 'muted', 'An intake template opens a record and its first task(s): from the intake form, or from another system that sends the template\'s key.'),
+          list.some((t) => t.has_key) && !m.system_user ? el('p', 'warnbox', 'Another system cannot send an intake until the system user is set up: see the ', tabLink('setup', 'Set up'), ' tab.') : null,
+          el('div', 'toolbar',
+            el('span', 'secondary', plural(list.length, 'intake template')),
+            el('span', 'spacer'),
+            anyType ? null : el('span', 'muted', 'Add a task type first.'),
+            el('button', { class: 'primary', type: 'button', disabled: !anyType, dataset: { focus: 'tpl-add' }, onclick: () => templateDialog(null) }, 'Add an intake template')),
+          list.length ? list.map(templateCard) : el('p', 'muted', 'No intake templates yet.')));
+    }
+    function templateCard(t) {
+      const keyBtn = t.has_key
+        ? btn('Replace the key', () => replaceKey(t), 'small', 'tpl-key:' + t.id)
+        : btn('Make a key', (b) => run(b, () => newKey(t), 'Could not make a key: '), 'small', 'tpl-key:' + t.id);
+      keyBtn.setAttribute('aria-label', `${keyBtn.textContent}: ${t.name}`);
+      return el('article', { class: 'tpl', 'aria-label': t.name },
+        el('h3', null, t.name),
+        t.description ? el('p', 'secondary', t.description) : null,
+        facts([
+          ['Title pattern', el('span', 'mono', t.title_pattern)],
+          ['Fields', t.fields.length ? el('ul', 'fieldlist', t.fields.map((f) => el('li', null, f.label, ' ', el('span', 'mono muted', `{${f.key}}`), f.required ? [' ', el('span', 'badge', 'Required')] : null)))
+            : el('span', 'muted', 'No fields')],
+          ['First task type(s)', t.first_type_ids.length ? t.first_type_ids.map(typeName).join(', ') : el('span', 'muted', '—')],
+          ['Key for another system', [el('span', t.has_key ? 'badge accent' : 'badge', t.has_key ? (t.key_hint ? `Key ending …${t.key_hint}` : 'Has a key') : 'No key'), keyBtn]],
+        ]),
+        el('div', 'row-actions',
+          el('button', { class: 'small', type: 'button', dataset: { focus: 'tpl-edit:' + t.id }, 'aria-label': `Edit ${t.name}`, onclick: () => templateDialog(t) }, 'Edit'),
+          el('button', { class: 'small danger', type: 'button', dataset: { focus: 'tpl-retire:' + t.id }, 'aria-label': `Retire ${t.name}`, onclick: () => retireTemplate(t) }, 'Retire')),
+        el('details', null, el('summary', null, 'How another system sends this intake'), requestGuide(t)));
+    }
+    /** Make a key (the old one stops working) and show it this once. The key lives only in that dialog. */
+    async function newKey(t, close) {
+      const r = await App.org(`/intake-templates/${t.id}/key`, { method: 'POST' });
+      if (close) close(true);
+      keyDialog(t, r);
+      await refresh({ text: t.has_key ? `Made a new key for "${t.name}". The old key no longer works.` : `Made a key for "${t.name}".` });
+    }
+    const replaceKey = (t) => confirmDialog({
+      title: `Replace the key of "${t.name}"?`, label: 'Replace the key',
+      text: [`The key${t.key_hint ? ` ending …${t.key_hint}` : ''} stops working as soon as the new one is made.`, 'A system that still sends the old key is refused until it has the new one.'],
+      run: (close) => newKey(t, close) });
+    function keyDialog(t, r) {
+      return dialog({ title: `Key for "${t.name}"`, body: el('div', null,
+        el('p', 'warnbox', `Copy the key now: it cannot be shown again. Only its last four characters (…${r.hint}) are kept, to tell keys apart.`),
+        copyBox('Key', r.key),
+        el('p', 'muted', 'Give it to the system that sends this intake, in the X-Intake-Key header. If it is lost, replace the key.'),
+        requestGuide(t)) });
+    }
+    const retireTemplate = (t) => confirmDialog({
+      title: `Retire the intake template "${t.name}"?`, label: 'Retire',
+      text: ['Nobody can start this intake any more. The records it already created stay as they are.', t.has_key ? 'Its key for another system stops working.' : null].filter(Boolean),
+      run: async (close) => {
+        await App.org('/intake-templates/' + t.id, { method: 'DELETE' });
+        close(true);
+        await refresh({ text: `Retired the intake template "${t.name}".` });
+      } });
+
+    function templateDialog(t) {
+      const types = liveTypes();
+      const name = el('input', { type: 'text', value: t ? t.name : '', maxLength: 120 });
+      const desc = el('textarea', { value: t ? t.description || '' : '', maxLength: 1000, rows: 2 });
+      const pattern = el('input', { type: 'text', value: t ? t.title_pattern : '', maxLength: 250 });
+      const preview = el('div', { class: 'preview', role: 'status' });
+      // the fields editor: `rows` is the model, drawRows() the view. `auto` = the key still follows the label.
+      const rows = t ? t.fields.map((f) => ({ key: f.key, label: f.label, required: !!f.required, auto: false })) : [{ key: '', label: '', required: false, auto: true }];
+      const list = el('div');
+      const update = () => {
+        const known = rows.map((r) => ({ key: r.key.trim().toLowerCase(), label: r.label.trim() })).filter((r) => FIELD_KEY.test(r.key));
+        const sample = Object.fromEntries(known.map((r) => [r.key, `‹${r.label || r.key}›`]));
+        const strangers = [...new Set((pattern.value.match(/\{[^{}]*\}/g) || []).filter((p) => !(p.slice(1, -1) in sample)))];
+        const title = renderTitle(pattern.value, sample);
+        put(clear(preview),
+          el('div', null, 'Preview with sample values: ', pattern.value.trim() ? (title ? el('b', null, title) : el('span', 'muted', 'empty, so the template\'s name is used')) : el('span', 'muted', 'type a title pattern')),
+          strangers.length ? el('div', 'muted', `${strangers.join(', ')} ${strangers.length === 1 ? 'is not a field key and stays' : 'are not field keys and stay'} in the title as typed.`) : null);
+      };
+      const drawRows = (focus) => {
+        put(clear(list), rows.length ? rows.map((r, i) => {
+          const n = i + 1;
+          const key = el('input', { type: 'text', class: 'mono', value: r.key, maxLength: 40, placeholder: 'key', 'aria-label': `Key of field ${n}`, autocapitalize: 'none',
+            oninput: () => { r.key = key.value; r.auto = false; update(); } });
+          key.setAttribute('spellcheck', 'false');
+          const label = el('input', { type: 'text', value: r.label, maxLength: 80, placeholder: 'Label', 'aria-label': `Label of field ${n}`,
+            oninput: () => { r.label = label.value; if (r.auto) { r.key = keyFrom(r.label); key.value = r.key; } update(); } });
+          const req = el('input', { type: 'checkbox', checked: r.required, 'aria-label': `Field ${n} is required`, onchange: () => { r.required = req.checked; } });
+          const move = (by) => () => { [rows[i], rows[i + by]] = [rows[i + by], rows[i]]; drawRows(`${by < 0 ? 'up' : 'down'}:${i + by}`); };
+          return el('div', { class: 'fieldrow', role: 'group', 'aria-label': `Field ${n}` }, key, label, el('label', 'check', req, 'Required'),
+            el('span', 'rowbtns',
+              el('button', { class: 'small', type: 'button', title: 'Move up', 'aria-label': `Move field ${n} up`, disabled: i === 0, dataset: { row: 'up:' + i }, onclick: move(-1) }, '↑'),
+              el('button', { class: 'small', type: 'button', title: 'Move down', 'aria-label': `Move field ${n} down`, disabled: i === rows.length - 1, dataset: { row: 'down:' + i }, onclick: move(1) }, '↓'),
+              el('button', { class: 'small danger', type: 'button', 'aria-label': `Remove field ${n}`, dataset: { row: 'remove:' + i }, onclick: () => { rows.splice(i, 1); drawRows(rows.length ? 'remove:' + Math.min(i, rows.length - 1) : 'add'); } }, 'Remove')));
+        }) : el('p', 'muted', 'No fields: the intake asks for nothing.'));
+        update();
+        const target = focus && [...body.querySelectorAll('[data-row]')].find((b) => b.dataset.row === focus);
+        if (target) (target.disabled ? target.parentNode.querySelector('button:not(:disabled)') : target).focus();
+      };
+      const addRow = el('button', { class: 'small', type: 'button', dataset: { row: 'add' }, onclick: () => {
+        rows.push({ key: '', label: '', required: false, auto: true });
+        drawRows();
+        list.lastChild.querySelector('input').focus();
+      } }, 'Add a field');
+      // first task types: ticked ones keep the order they were saved in, new ones go last
+      const boxes = types.map((x) => [x, el('input', { type: 'checkbox', value: x.id, checked: !!t && t.first_type_ids.includes(x.id) })]);
+      const firstIds = () => {
+        const ticked = boxes.filter(([, box]) => box.checked).map(([x]) => x.id), was = t ? t.first_type_ids.filter((id) => ticked.includes(id)) : [];
+        return [...was, ...ticked.filter((id) => !was.includes(id))];
+      };
+      const body = el('div', null,
+        field('Name', name),
+        field('Description', desc),
+        field('Title pattern', pattern, 'The title of the record. Put field keys in braces, e.g. Claim {reference}: {customer}.'),
+        preview,
+        el('fieldset', null, el('legend', null, 'Fields'),
+          el('div', { class: 'fieldhead', 'aria-hidden': 'true' }, el('span', null, 'Key'), el('span', null, 'Label'), el('span', null, 'Required'), el('span')),
+          list,
+          el('div', 'row-actions', addRow),
+          el('div', 'muted', 'The label is what people see on the intake form. The key is what goes in the title pattern and what another system sends: a-z, 0-9 and _, starting with a letter. Changing a key changes what another system has to send.')),
+        el('fieldset', null, el('legend', null, 'First task type(s)'),
+          types.length ? el('div', 'checks', boxes.map(([x, box]) => el('label', null, box, x.name))) : el('p', 'muted', 'There are no task types yet. Add one on the Task types tab first.'),
+          el('div', 'muted', 'At least one. The intake creates a task of each, for the lead of its default team.')));
+      pattern.addEventListener('input', update);
+      drawRows();
+      return dialog({ title: t ? `Edit the intake template "${t.name}"` : 'Add an intake template', body, actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const n = name.value.trim(), p = pattern.value.trim();
+        if (!n) { name.focus(); throw new Error('Type a name for the template.'); }
+        if (!p) { pattern.focus(); throw new Error('Type a title pattern.'); }
+        const fields = cleanFields(rows), ids = firstIds();
+        if (!ids.length) throw new Error('Choose at least one task type the intake starts with.');
+        const want = { name: n, description: desc.value.trim() || null, title_pattern: p, fields, first_type_ids: ids };
+        const same = (k) => (k === 'fields' ? JSON.stringify(fields) === JSON.stringify(t.fields.map((f) => ({ key: f.key, label: f.label, required: !!f.required })))
+          : k === 'first_type_ids' ? ids.join() === t.first_type_ids.join() : want[k] === (t[k] ?? null));
+        const send = t ? Object.fromEntries(Object.entries(want).filter(([k]) => !same(k))) : want;
+        if (!Object.keys(send).length) { close(null); say({ text: `Nothing changed for the intake template "${t.name}".` }); return; }
+        const r = await App.org(t ? '/intake-templates/' + t.id : '/intake-templates', { method: t ? 'PATCH' : 'POST', body: send });
+        close(true);
+        await refresh({ text: `${t ? 'Saved' : 'Added'} the intake template "${r.template.name}".` });
+      } }] });
+    }
+
+    // ---- Settings -----------------------------------------------------------------------------
+    const showValue = (v) => (v === '' || v === null || v === undefined ? '(empty)' : String(v));
+    /** What is typed for a setting, as the value org-api takes; throws with a message when it is not one (as clean() in settings.py). */
+    function readSetting(s, raw) {
+      if (s.kind === 'int') {
+        const text = String(raw).trim();
+        if (!/^-?\d+$/.test(text)) throw new Error(`${s.label}: a whole number is needed.`);
+        if (Number(text) < s.min || Number(text) > s.max) throw new Error(`${s.label}: must be between ${s.min} and ${s.max}.`);
+        return Number(text);
+      }
+      if (s.kind === 'time') {
+        if (!TIME.test(String(raw).slice(0, 5))) throw new Error(`${s.label}: a time like 09:30 is needed.`);
+        return String(raw).slice(0, 5);
+      }
+      if (s.kind === 'choice') {
+        if (!(s.options || []).includes(raw)) throw new Error(`${s.label}: must be one of ${(s.options || []).join(', ')}.`);
+        return raw;
+      }
+      const text = String(raw).split(/\s+/).filter(Boolean).join(' ');
+      if (text.length < s.min || text.length > s.max) throw new Error(s.min ? `${s.label}: between ${s.min} and ${s.max} characters.` : `${s.label}: at most ${s.max} characters.`);
+      return text;
+    }
+    function settingControl(s, id, disabled) {
+      const common = { id, disabled, 'aria-describedby': id + '-help' };
+      if (s.kind === 'choice') return App.options(el('select', common), (s.options || []).map((o) => ({ value: o, label: o })));
+      if (s.kind === 'int') return el('input', { ...common, type: 'number', min: s.min, max: s.max, step: 1, inputMode: 'numeric' });
+      if (s.kind === 'time') return el('input', { ...common, type: 'time' });
+      return el('input', { ...common, type: 'text', maxLength: s.max });
+    }
+    function renderSettings(panel) {
+      if (!need(panel, 'settings')) return;
+      const { settings, can_edit: canEdit } = state.settings, draft = state.draft;
+      const typed = (s) => { try { return { value: readSetting(s, draft[s.key]) }; } catch (e) { return { error: e.message }; } };
+      const changed = (s) => { if (!(s.key in draft)) return false; const v = typed(s); return 'error' in v || v.value !== s.value; };
+      const note = el('div', { class: 'notice', role: 'alert' }), count = el('span', { class: 'secondary', role: 'status' });
+      const rows = settings.map((s) => {
+        const id = 'set-' + s.key;
+        const control = settingControl(s, id, !canEdit);
+        control.value = s.key in draft ? draft[s.key] : String(s.value);
+        const mark = el('span', 'badge warn hidden', 'Not saved yet');
+        const back = el('button', { class: 'small', type: 'button', 'aria-label': `Back to default: ${s.label}`, dataset: { focus: 'set-back:' + s.key },
+          onclick: () => { control.value = String(s.default); draft[s.key] = control.value; update(); control.focus(); } }, 'Back to default');
+        const onType = () => { draft[s.key] = control.value; update(); };
+        control.addEventListener('input', onType);
+        control.addEventListener('change', onType);
+        control.dataset.focus = 'set:' + s.key;
+        const row = el('div', 'setting',
+          el('div', null, el('label', { for: id }, s.label), el('div', { class: 'muted', id: id + '-help' }, s.help)),
+          el('div', null, control, el('div', 'default', `Default: ${showValue(s.default)}`, canEdit ? back : null, mark)));
+        return { s, control, mark, back, row };
+      });
+      const save = btn('Save changes', async () => {
+        App.notice(note, '');
+        const body = {};
+        for (const { s, control } of rows) {
+          if (!changed(s)) continue;
+          const v = typed(s);
+          if ('error' in v) { App.notice(note, v.error, true); control.focus(); return; }
+          body[s.key] = v.value;
+        }
+        busy(save);
+        try {
+          const r = await App.org('/settings', { method: 'PATCH', body });
+          const label = (key) => (r.settings.find((x) => x.key === key) || { label: key }).label, value = (key) => (r.settings.find((x) => x.key === key) || {}).value;
+          state.settings = { settings: r.settings, can_edit: r.can_edit };
+          state.draft = {};
+          say({ text: r.changed.length ? `Saved ${plural(r.changed.length, 'setting')}: ${r.changed.map((k) => `${label(k)} → ${showValue(value(k))}`).join('; ')}.` : 'Nothing changed.' });
+        } catch (e) { state.keep = null; App.notice(note, e.message, true); update(); save.focus(); }
+      }, 'primary', 'set-save');
+      function update() {
+        let n = 0;
+        for (const { s, mark, back } of rows) {
+          const is = changed(s), now = s.key in draft ? typed(s) : { value: s.value };
+          if (is) n += 1;
+          mark.classList.toggle('hidden', !is);
+          back.disabled = now.value === s.default;
+        }
+        save.disabled = n === 0;
+        count.textContent = n ? `${plural(n, 'change')} not saved yet` : '';
+      }
+      update();
+      // in groups (Org chart, Tasks, Clock in / out), each in the order org-api lists them; anything new goes under Other
+      const grouped = new Set(SETTING_GROUPS.flatMap(([, , keys]) => keys));
+      const groups = [...SETTING_GROUPS.map(([title, text, keys]) => [title, text, rows.filter((r) => keys.includes(r.s.key))]),
+        ['Other', null, rows.filter((r) => !grouped.has(r.s.key))]].filter(([, , list]) => list.length);
+      put(panel, section('Settings',
+        el('p', 'muted', 'The words, limits and thresholds the pages and the scheduled rules use in this workspace. A setting that was never changed has its default.'),
+        canEdit ? null : el('p', 'warnbox', `You can read the settings but not change them: only ${MANAGERS} change settings.`),
+        settings.length ? groups.map(([title, text, list]) => el('div', { class: 'setgroup', role: 'group', 'aria-label': title },
+          el('h3', null, title), text ? el('p', 'muted', text) : null, list.map((r) => r.row))) : el('p', 'muted', 'There are no settings.'),
+        canEdit && settings.length ? [el('div', 'row-actions', save, count), note] : null));
+    }
+
+    // ---- Audit log ----------------------------------------------------------------------------
+    // Read only when the tab is opened (and again each time it is opened, or a filter changes); "Show more" adds the next page.
+    const auditKey = () => AUDIT_FILTERS.map((k) => state.audit[k]).join('\n');
+    /** id -> name for the details: what the page already knows, plus the levels, roles and people of /structure (read once). */
+    async function auditNames() {
+      const a = state.audit, m = state.meta;
+      if (a.names) return;
+      const names = new Map();
+      const add = (list, name) => { for (const x of list || []) if (x.id && x[name]) names.set(x.id, x[name]); };
+      add(m.departments, 'name'); add(state.types, 'name'); add(state.templates, 'name');
+      for (const p of m.people) { names.set(p.person_id, p.name); if (p.user_id) names.set(p.user_id, p.name); }
+      try {
+        const s = await App.org('/structure');
+        add(s.levels, 'name'); add(s.departments, 'name'); add(s.roles, 'name'); add(s.people, 'full_name');
+        for (const x of [...(s.people || []), ...(s.members || []), ...(s.parked_logins || [])]) if (x.user_id) names.set(x.user_id, x.full_name || x.name);
+        a.names = names;                      // kept only when complete, so a failed read is tried again
+      } catch { a.partNames = names; }
+    }
+    const auditName = (id) => (state.audit.names || state.audit.partNames || new Map()).get(id);
+    async function loadAudit(more = false) {
+      const a = state.audit, key = auditKey(), seq = ++a.seq;
+      if (a.shown !== key) { more = false; a.entries = null; }             // other filters: the old rows no longer answer the question
+      a.error = null;
+      if (a.from && a.to && a.from > a.to) { Object.assign(a, { loading: false, error: 'The "From" date is after the "To" date.' }); drawAudit(); return; }
+      a.loading = true;
+      drawAudit();
+      const query = { limit: AUDIT_PAGE };
+      for (const k of AUDIT_FILTERS) if (a[k]) query[k] = a[k];
+      if (more && a.next) query.before = a.next;
+      try {
+        const [r] = await Promise.all([App.org('/audit/log', { query }), auditNames()]);
+        if (seq !== a.seq) return;                                          // a newer question is on its way
+        const have = new Set(more ? a.entries.map((e) => e.id) : []);
+        a.entries = [...(more ? a.entries : []), ...r.entries.filter((e) => !have.has(e.id))];
+        Object.assign(a, { more: r.more, next: r.next_before, areas: r.areas || a.areas, shown: key });
+      } catch (e) {
+        if (seq !== a.seq) return;
+        a.error = 'Could not load the audit log: ' + e.message;
+      }
+      a.loading = false;
+      drawAudit();
+    }
+    const changeLabel = (key) => CHANGE_LABELS[key] || ((state.settings && state.settings.settings.find((s) => s.key === key)) || {}).label
+      || cap(key.replace(/_ids?$/, '').replace(/_/g, ' '));
+    /** A value of before / after for a reader: names for ids we know, Yes / No, dates as dates. */
+    function changeValue(v, key) {
+      if (v === null || v === undefined || v === '') return '—';
+      if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+      if (Array.isArray(v)) return v.length ? v.map((x) => changeValue(x, key)).join(', ') : '—';
+      if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${changeLabel(k)}: ${changeValue(x, k)}`).join('; ') || '—';
+      if (typeof v !== 'string') return String(v);
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return auditName(v) || v;
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return App.fmtDateTime(v);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return App.fmtDay(v);
+      if (key === 'default_priority') return PRIORITY[v] || v;
+      if (key === 'recurrence') return RECURRENCE[v] || v;
+      return v;
+    }
+    /** "Details" of a row that has before / after: what changed as label: before → after (one side only when only one was recorded). */
+    function auditDetails(e) {
+      const b = e.before && typeof e.before === 'object' ? e.before : null, a = e.after && typeof e.after === 'object' ? e.after : null;
+      if (!b && !a) return null;
+      const keys = [...new Set([...Object.keys(b || {}), ...Object.keys(a || {})])].filter((k) => !CHANGE_HIDDEN.has(k));
+      const lines = [];
+      for (const k of keys) {
+        const was = b && k in b ? changeValue(b[k], k) : null, now = a && k in a ? changeValue(a[k], k) : null;
+        if (was !== null && now !== null) { if (was !== now) lines.push([changeLabel(k), `${was} → ${now}`]); }
+        else if ((was ?? now) !== '—') lines.push([changeLabel(k), was ?? now]);
+      }
+      if (!lines.length) return null;
+      return el('details', null, el('summary', { 'aria-label': `Details: ${e.summary || ''}` }, 'Details'),
+        b && a ? null : el('div', 'muted', b ? 'As it was before the change:' : 'As recorded with the change:'),
+        el('ul', 'changes', lines.map(([label, text]) => el('li', null, el('span', 'muted', label + ': '), text))));
+    }
+    /** The summary, with the ticket's key as a link to the Tasks page when the row is about one ticket. */
+    function auditWhat(e) {
+      const text = e.summary || '—';
+      const key = e.entity_id && (/^TSK-\d+$/.test(e.key || '') ? e.key : !e.key && e.area === 'tickets' ? (/^TSK-\d+\b/.exec(text) || [])[0] : null);
+      if (!key) return [text];
+      const link = el('a', { href: '/tasks#task=' + encodeURIComponent(e.entity_id) }, key), at = text.indexOf(key);
+      return at < 0 ? [text, ' ', link] : [text.slice(0, at), link, text.slice(at + key.length)];
+    }
+    function drawAudit() {
+      const box = $('audit-box'), a = state.audit;
+      if (!box) return;                                                     // another tab is showing
+      const moreHadFocus = focusKey() === 'audit-more';
+      clear(box);
+      if (a.error) put(box, el('p', { class: 'notice error', role: 'alert' }, a.error),
+        a.error.startsWith('Could not') ? el('div', 'toolbar', btn('Try again', () => loadAudit(), null, 'audit-retry')) : null);
+      if (!a.entries) { if (a.loading) box.append(el('p', 'muted', 'Loading…')); return; }
+      const areaLabel = (key) => ((a.areas || AREAS).find((x) => x.key === key) || {}).label || key;
+      const filtered = AUDIT_FILTERS.some((k) => a[k]);
+      const rows = a.entries.map((e) => el('tr', null,
+        el('td', 'nowrap', el('time', { dateTime: e.at }, App.fmtDateTime(e.at))),
+        el('td', null, e.actor_name || '—'),
+        el('td', null, areaLabel(e.area)),
+        el('td', 'what', auditWhat(e), auditDetails(e)),
+        el('td', null, SOURCE[e.source] || e.source || '—')));
+      put(box,
+        table(['When', 'Who', 'Area', 'What', 'Where it comes from'], rows, filtered ? 'Nothing in the audit log matches these filters.' : 'The audit log is empty.'),
+        el('div', 'row-actions',
+          el('span', { class: 'secondary', role: 'status' }, a.loading ? 'Loading…'
+            : !a.entries.length ? '' : `${plural(a.entries.length, 'entry', 'entries')}, newest first. ${a.more ? 'There are older ones.' : 'That is all of them.'}`),
+          a.more ? el('button', { type: 'button', disabled: a.loading, dataset: { focus: 'audit-more' }, onclick: () => loadAudit(true) }, 'Show more') : null));
+      if (moreHadFocus) (box.querySelector('[data-focus="audit-more"]:not(:disabled)') || $('tab-audit')).focus();
+    }
+    function renderAudit(panel) {
+      if (!need(panel, 'meta')) return;
+      const a = state.audit;
+      const area = App.options(el('select', { id: 'audit-area', dataset: { focus: 'audit-area' } }), [{ value: '', label: 'All areas' }, ...(a.areas || AREAS).map((x) => ({ value: x.key, label: x.label }))], a.area);
+      const q = el('input', { type: 'search', id: 'audit-q', value: a.q, maxLength: 100, placeholder: 'Words, a person, or a key like TSK-12', dataset: { focus: 'audit-q' } });
+      const from = el('input', { type: 'date', id: 'audit-from', value: a.from, dataset: { focus: 'audit-from' } });
+      const to = el('input', { type: 'date', id: 'audit-to', value: a.to, dataset: { focus: 'audit-to' } });
+      const reset = btn('Clear the filters', () => { for (const c of [area, q, from, to]) c.value = ''; apply(); area.focus(); }, 'small', 'audit-clear');
+      let timer = null;
+      function apply() {
+        clearTimeout(timer);
+        Object.assign(a, { area: area.value, q: q.value.trim(), from: from.value, to: to.value });
+        reset.disabled = !AUDIT_FILTERS.some((k) => a[k]);
+        writeHash(true);
+        loadAudit();
+      }
+      for (const c of [area, from, to]) c.addEventListener('change', apply);
+      q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 400); });       // a pause in the typing starts the search
+      q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } });
+      reset.disabled = !AUDIT_FILTERS.some((k) => a[k]);
+      const filter = (label, control) => el('span', 'filter', el('label', { for: control.id }, label), control);
+      put(panel, section('Audit log',
+        el('p', 'muted', 'Who changed what, newest first: the changes org-api recorded (org chart, settings, task types, intake templates, shift fixes, escalations) together with Plane\'s own activity log of the Tasks and Attendance projects.'),
+        el('div', 'toolbar filters', filter('Area', area), filter('Search', q), filter('From', from), filter('To', to), reset),
+        el('div', { id: 'audit-box' })));
+      loadAudit();
+    }
+
+    // ---- start --------------------------------------------------------------------------------
+    async function init() {
+      const boot = await App.boot({ what: 'the admin page' });
+      if (!boot) return;
+      if (!(await load('meta'))) { $('gate').textContent = 'Could not load the admin page: ' + state.failed.meta; return; }
+      if (!state.meta.me.can_manage_types) {
+        put(clear($('gate')), el('p', null, `Only ${MANAGERS} can use the admin page.`),
+          el('p', 'muted', 'It is where the task set-up, task types, intake templates and settings are maintained. Ask one of them when something there needs changing.'));
+        return;
+      }
+      await load('types', 'templates', 'settings');
+      readHash();
+      $('gate').classList.add('hidden');
+      $('app').classList.remove('hidden');
+      render();
+      window.addEventListener('hashchange', () => {
+        if (location.hash === state.ownHash) { state.ownHash = null; return; }     // our own writeHash(), already drawn
+        state.ownHash = null;
+        readHash();
+        render();
+      });
+      $('tabs').addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = list[(at + step + list.length) % list.length];
+        next.focus();
+        next.click();
+      });
+    }
+    init();
+  </script>
+</body>
+</html>

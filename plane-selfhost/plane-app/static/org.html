@@ -4,308 +4,1110 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Org chart</title>
+  <link rel="stylesheet" href="/apps/lib.css">
   <style>
-    :root {
-      color-scheme: light dark;
-      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
-      --line: #c3c2b7; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --accent-soft: #cde2fb; --critical: #d03b3b;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #4a4a46; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; }
-    }
-    /* Forced by ?theme= when embedded in Plane (Plane's theme wins over the system one). */
-    html[data-theme="light"] {
-      color-scheme: light;
-      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
-      --line: #c3c2b7; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --accent-soft: #cde2fb; --critical: #d03b3b;
-    }
-    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #4a4a46; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; }
-
-    * { box-sizing: border-box; }
-    html, body { margin: 0; background: var(--page); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45; }
-    a { color: var(--accent); }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; padding: 1.25rem 1.5rem 0; }
-    header h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
-    header nav { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; flex-wrap: wrap; }
-    main { max-width: 72rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid; gap: 1rem; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; }
-    .card h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 0.75rem; font-weight: 600; }
-    .muted { color: var(--muted); } .secondary { color: var(--ink-2); }
-    .hidden { display: none !important; }
-    .center { text-align: center; padding: 3rem 1rem; }
-    label { display: block; font-size: 0.85rem; color: var(--ink-2); margin: 0.6rem 0 0.2rem; }
-    input, select { font: inherit; width: 100%; padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--ink); }
-    button { font: inherit; font-weight: 600; padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button.danger { color: var(--critical); }
-    button.small { padding: 0.2rem 0.55rem; font-size: 0.82rem; font-weight: 500; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
-    .toolbar .spacer { flex: 1; }
-    .notice { margin-top: 0.5rem; font-size: 0.88rem; min-height: 1.2em; }
-    .notice.error { color: var(--critical); }
-    .badge { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
-
-    /* ---- the chart: nested lists with CSS connectors ---- */
-    .chart-scroll { overflow-x: auto; padding: 0.5rem 0 1rem; }
-    .tree, .tree ul { display: flex; justify-content: center; list-style: none; margin: 0; padding: 24px 0 0; position: relative; }
-    .tree { padding-top: 0; min-width: max-content; margin: 0 auto; }
-    .tree ul::before { content: ''; position: absolute; top: 0; left: 50%; height: 24px; border-left: 1px solid var(--line); }
-    .tree li { position: relative; padding: 24px 10px 0; text-align: center; }
-    .tree > li { padding-top: 0; }
-    .tree li::before, .tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 24px; border-top: 1px solid var(--line); }
-    .tree li::after { right: auto; left: 50%; border-left: 1px solid var(--line); }
-    .tree li:only-child::before, .tree li:only-child::after { display: none; }
-    .tree li:only-child { padding-top: 24px; }
-    .tree > li:only-child { padding-top: 0; }
-    .tree li:first-child::before, .tree li:last-child::after { border: 0 none; }
-    .tree li:last-child::before { border-right: 1px solid var(--line); border-radius: 0 8px 0 0; }
-    .tree li:first-child::after { border-radius: 8px 0 0 0; }
-    .node { display: inline-block; width: 12.5rem; padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; cursor: pointer; vertical-align: top; }
-    .node:hover { border-color: var(--accent); }
-    .node.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-    .node.ancestor { background: var(--page); }
-    .node .name { font-weight: 600; display: block; }
-    .node .name.me::after { content: ' (you)'; font-weight: 400; color: var(--muted); }
-    .node .title { color: var(--ink-2); font-size: 0.82rem; display: block; }
-    .node .more { display: block; margin-top: 0.3rem; font-size: 0.78rem; color: var(--muted); }
-    .node .more b { color: var(--accent); font-weight: 500; }
-    .legend { font-size: 0.85rem; color: var(--muted); margin: 0.5rem 0 0; }
-
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 0.5rem; }
-    th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { font-weight: 600; color: var(--ink-2); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
-    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .two { display: grid; gap: 1rem; grid-template-columns: 1.4fr 1fr; }
-    @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
-    .row-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.75rem; }
-    .foot { font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0; }
-    code { font-size: 0.85em; }
-    body.embed header { display: none; }
-    body.embed main { max-width: none; padding: 1rem 1.25rem 2rem; }
-    body.embed { background: transparent; }
+    /* Page-specific only; tokens, cards, tabs, tables, dialogs and the tree are in /apps/lib.css. */
+    .tabs { margin-bottom: 1rem; }
+    .toolbar label { margin: 0; }
+    .toolbar input[type="search"] { min-width: 17rem; }
+    .toolbar input[type="text"] { min-width: 14rem; }
+    .section + .section, .scroll-x + .section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+    .hint { padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--accent-soft); margin: 0 0 1rem; }
+    .forest .tree + .tree { margin-top: 2rem; }
+    .node .badge { margin: 0.2rem 0.25rem 0 0; }
+    .node .who { display: block; margin-top: 0.3rem; font-size: 0.82rem; }
+    .node button.link { display: block; margin-top: 0.3rem; font-size: 0.82rem; }
+    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.25rem; margin: 0.5rem 0 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; }
+    .ladder { margin: 0 0 0.75rem; padding-left: 1.6rem; }
+    .ladder li { padding: 0.25rem 0; }
+    .ladder .row, .plain li { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+    .ladder .name { font-weight: 600; min-width: 11rem; }
+    .plain { list-style: none; margin: 0; padding: 0; }
+    .plain li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+    td.actions, td.nowrap { white-space: nowrap; }
+    td.actions button { margin-right: 0.25rem; }
+    td select { width: auto; min-width: 9rem; }
+    td .notice, li .notice, .toolbar .notice { margin-top: 0.25rem; min-height: 0; white-space: normal; }
+    .perm td { white-space: nowrap; }
+    .perm tr.level td { background: var(--page); font-weight: 600; }
+    .perm td.sub { padding-left: 1.6rem; font-weight: 400; }
+    .perm select { min-width: 6.5rem; padding: 0.2rem 0.4rem; font-size: 0.85rem; font-weight: 400; }
+    .perm .src { display: block; font-size: 0.75rem; color: var(--muted); font-weight: 400; }
+    .perm td button { display: block; margin-top: 0.25rem; }
+    .checks label { display: flex; gap: 0.5rem; align-items: center; color: var(--ink); font-size: inherit; margin: 0.3rem 0; }
+    /* The ladder's own settings and the salary limit of each step. */
+    .toolbar input[type="text"].short { min-width: 0; width: 7rem; }
+    .toolbar input[type="number"] { width: 5rem; }
+    .ladder .pay { margin-top: 0.2rem; font-size: 0.88rem; color: var(--ink-2); }
+    .ladder .pay input { width: 8rem; padding: 0.2rem 0.45rem; }
+    .ladder .pay .notice { flex-basis: 100%; }
+    /* Roles tab: the two views and the grid of job titles (one row per step, one column per department). */
+    .seg { display: inline-flex; }
+    .seg button { border-radius: 0; font-weight: 500; font-size: 0.88rem; padding: 0.35rem 0.8rem; }
+    .seg button + button { border-left: 0; }
+    .seg button:first-child { border-radius: 8px 0 0 8px; }
+    .seg button:last-child { border-radius: 0 8px 8px 0; }
+    .seg button[aria-pressed="true"] { background: var(--accent-soft); font-weight: 600; }
+    .grid { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+    .grid th, .grid td { min-width: 9.5rem; max-width: 15rem; white-space: normal; }
+    .grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 7.5rem; max-width: 11rem; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
+    .grid th[scope="row"] { color: var(--ink); font-size: 0.9rem; text-transform: none; letter-spacing: 0; }
+    .grid th .pay { display: block; font-size: 0.78rem; font-weight: 400; color: var(--muted); }
+    .grid ul { list-style: none; margin: 0; padding: 0; }
+    .grid li { padding-bottom: 0.4rem; }
+    .grid li button.link { text-align: left; }
+    .grid li .count { display: block; font-size: 0.78rem; color: var(--muted); }
+    .grid button.add { padding: 0 0.45rem; line-height: 1.35; }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Org chart</h1>
-    <span class="secondary" id="who"></span>
-    <nav><a href="/" id="back-link">Back to Plane</a><a href="/approvals">Approvals</a><a href="/leave">Leave</a><a href="/okrs">OKRs</a><a href="/clock">Clock in / out</a><a href="/blank">Analytics</a></nav>
-  </header>
+  <header class="app"><h1>Org chart</h1><span class="secondary" id="who"></span><nav id="nav" data-here="org"></nav></header>
 
   <main>
     <section class="card center" id="gate">Loading…</section>
-
-    <section class="card hidden" id="chart-card">
-      <div class="toolbar">
-        <button id="btn-me">Centre on me</button>
-        <button id="btn-up">↑ View up</button>
-        <button id="btn-down">↓ View down</button>
-        <span class="secondary" id="depth-info"></span>
-        <span class="spacer"></span>
-        <span class="secondary" id="focus-info"></span>
-      </div>
-      <div class="chart-scroll"><ul class="tree" id="tree"></ul></div>
-      <p class="legend">Click any person to centre the chart on them. "View up" adds the next manager above; "View down" adds the next level of reports below. Managers above show how many other people they manage.</p>
+    <section class="card hidden" id="app">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Org chart views"></div>
+      <div id="panel" role="tabpanel"></div>
+      <p class="foot">Source: the <code>custom_level</code>, <code>custom_department</code>, <code>custom_role</code> and <code>custom_person</code> tables in Plane's own PostgreSQL database, served by the <code>org-api</code> service. A person's manager is derived from the role map.</p>
     </section>
-
-    <div class="two hidden" id="bottom">
-      <section class="card">
-        <h2>Everyone</h2>
-        <table><thead><tr><th>Person</th><th>Role</th><th>Job title</th><th>Reports to</th><th class="num">Reports</th><th></th></tr></thead><tbody id="rows"></tbody></table>
-        <p class="foot">Source: the <code>custom_org_chart</code> table in Plane's own PostgreSQL database, served by the <code>org-api</code> service. People are Plane workspace members; the approvals and OKR pages read the same table.</p>
-      </section>
-      <section class="card" id="edit-card">
-        <h2 id="edit-title">Add or change a person</h2>
-        <div id="edit-form">
-          <label for="f-person">Person</label>
-          <select id="f-person"></select>
-          <label for="f-manager">Reports to</label>
-          <select id="f-manager"></select>
-          <label for="f-role">Role</label>
-          <select id="f-role">
-            <option value="executive">Executive</option>
-            <option value="manager">Manager</option>
-            <option value="individual_contributor">Individual contributor</option>
-          </select>
-          <label for="f-title">Job title (optional)</label>
-          <input id="f-title" placeholder="e.g. Head of Engineering">
-          <div class="row-actions">
-            <button class="primary" id="f-save">Save</button>
-            <button class="danger hidden" id="f-remove">Remove from chart</button>
-          </div>
-          <div class="notice" id="f-notice"></div>
-        </div>
-        <p class="muted" id="edit-readonly" style="margin:0">Only workspace admins can change the org chart.</p>
-      </section>
-    </div>
   </main>
 
+  <script src="/apps/lib.js"></script>
   <script>
-    const $ = (id) => document.getElementById(id);
-    const PARAMS = new URLSearchParams(location.search);
-    const EMBED = PARAMS.get('embed') === '1';
-    const WANTED_WORKSPACE = PARAMS.get('workspace') || (() => { try { return localStorage.getItem('plane-apps.workspace'); } catch { return null; } })();
-    if (PARAMS.get('theme')) document.documentElement.dataset.theme = PARAMS.get('theme');
-    if (EMBED) {
-      document.body.classList.add('embed');
-      // Inside Plane's page area: links to Plane itself leave the frame instead of nesting Plane in Plane.
-      document.addEventListener('click', (e) => {
-        const a = e.target.closest('a[href]'); if (!a || a.target) return;
-        const u = new URL(a.href, location.href);
-        if (u.origin === location.origin && !(u.pathname === location.pathname && u.hash)) a.target = '_top';
-      }, true);
-    }
-    const orderWorkspaces = (list) => list.sort((a, b) => (b.slug === WANTED_WORKSPACE) - (a.slug === WANTED_WORKSPACE));
-    const rememberWorkspace = (ws) => { try { localStorage.setItem('plane-apps.workspace', ws.slug); } catch {} };
-    const asList = (d) => Array.isArray(d) ? d : (d && d.results) || [];
-    const ROLE_NAMES = { executive: 'Executive', manager: 'Manager', individual_contributor: 'Individual contributor' };
-    async function api(url, opts = {}) {
-      const headers = { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
-      const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
-      const text = await res.text();
-      let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      if (!res.ok) { const e = new Error((data && (data.error || data.detail)) || ('HTTP ' + res.status)); e.status = res.status; throw e; }
-      return data;
-    }
-    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-    const nameOfRow = (r) => r.display_name || [r.first_name, r.last_name].filter(Boolean).join(' ') || r.user_id;
+    const { $, el, clear } = App;
 
-    let me, slug, chart = null, people = new Map(), memberNames = new Map(), editing = null;
-    let focus = null, up = 1, down = 1;
+    const TABS = [['chart', 'My chart'], ['team', 'Team'], ['roles', 'Roles'], ['people', 'People'], ['structure', 'Structure'], ['profile', 'My profile']];
+    const FLAGS = { can_create_tickets: 'Create tickets', can_assign: 'Assign', can_reassign: 'Reassign', can_edit_chart: 'Edit chart', can_fix_shifts: 'Fix shifts' };
+    const SCOPES = {
+      assign_scope: { label: 'Assign scope', values: { own: 'Own department', named: 'Named departments', any: 'Anywhere' } },
+      visibility_scope: { label: 'Visibility', values: { self: 'Own work', own: 'Own department', below: 'Department and below', all: 'Everything' } },
+    };
+    const PERM_KEYS = [...Object.keys(FLAGS), ...Object.keys(SCOPES)];
+    const HISTORY = { join: 'Joined', move: 'Role change', leave: 'Left', return: 'Returned' };
+    const LEVEL_TERMS = ['Level', 'Band', 'Grade', 'Tier'];      // the choices offered for what a step of the ladder is called
+    /** The company's own word for a step of the ladder (terms of /structure), ready for a label or sentence
+        start (Level, Levels, A) and for mid-sentence (level, levels, a), with the units of the salary limits. */
+    const T = { Level: 'Level', Levels: 'Levels', level: 'level', levels: 'levels', A: 'A level', a: 'a level', currency: '', period: 'year' };
 
-    async function pickWorkspace() {
-      const workspaces = orderWorkspaces(asList(await api('/api/users/me/workspaces/')));
-      if (workspaces[0]) rememberWorkspace(workspaces[0]);
-      return workspaces[0] || null;
-    }
-    async function load() {
-      chart = await api('/org/api/chart?workspace=' + encodeURIComponent(slug));
-      people = new Map(chart.people.map((p) => [p.user_id, { ...p, name: nameOfRow(p), children: [] }]));
-      for (const p of people.values()) if (p.manager_user_id && people.has(p.manager_user_id)) people.get(p.manager_user_id).children.push(p);
-      for (const p of people.values()) p.children.sort((a, b) => a.name.localeCompare(b.name));
-      memberNames = new Map(chart.members.map((m) => [m.user_id, nameOfRow(m)]));
-      if (!focus || !people.has(focus)) focus = people.has(me.id) ? me.id : ([...people.keys()][0] || null);
-      render();
-    }
-    const nameOf = (id) => id ? ((people.get(id) || {}).name || memberNames.get(id) || 'Unknown') : '—';
-    function managersAbove(id) { const out = []; let p = people.get(id); const seen = new Set(); while (p && p.manager_user_id && people.has(p.manager_user_id) && !seen.has(p.manager_user_id)) { seen.add(p.manager_user_id); p = people.get(p.manager_user_id); out.push(p); } return out; }
-    function depthBelow(p) { return p.children.length ? 1 + Math.max(...p.children.map(depthBelow)) : 0; }
-    function writeHash() { location.hash = `focus=${focus}&up=${up}&down=${down}`; }
-    function readHash() { const h = new URLSearchParams(location.hash.replace(/^#/, '')); if (h.get('focus')) focus = h.get('focus'); if (h.get('up')) up = Math.max(0, parseInt(h.get('up'), 10) || 0); if (h.get('down')) down = Math.max(0, parseInt(h.get('down'), 10) || 0); }
-    function setFocus(id) { focus = id; up = 1; down = 1; writeHash(); render(); $('chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    const state = {
+      s: null,                                   // the last /structure response; index() builds the lookups below from it
+      levels: [], levelById: new Map(), deptById: new Map(), roleById: new Map(), personById: new Map(),
+      active: [], activeById: new Map(), reportsOf: new Map(),
+      tab: 'chart', focus: null, up: 1, down: 1, ownHash: null,
+      teamDept: null, rolesDept: '', rolesView: 'lines', search: '',
+      linkRole: null, linkPerson: null, linkDept: null,   // ids from the address (#role=, #person=, #dept=), used once by drawLinked()
+      team: null, profile: null, audit: null,    // last responses, shown while a fresh copy loads
+      said: null,                                // {id, text, error, focus}: one message, shown once in section `id` by the next render
+      fieldIds: 0,
+    };
 
-    // ---- chart ----------------------------------------------------------------------
-    function nodeEl(p, kind, pathChild) {
-      const box = el('div', 'node ' + kind);
-      box.setAttribute('role', 'button'); box.tabIndex = 0;
-      const name = el('span', 'name' + (p.user_id === me.id ? ' me' : ''), p.name); box.appendChild(name);
-      box.appendChild(el('span', 'badge', ROLE_NAMES[p.role] || p.role));
-      if (p.title) box.appendChild(el('span', 'title', p.title));
-      const others = kind === 'ancestor' ? p.children.filter((c) => c !== pathChild).length : 0;
-      const more = el('span', 'more');
-      if (kind === 'ancestor' && others) { more.appendChild(document.createTextNode('also manages ')); more.appendChild(el('b', '', `${others} other${others === 1 ? '' : 's'}`)); }
-      else if (kind !== 'ancestor' && p.children.length) more.textContent = `${p.children.length} direct report${p.children.length === 1 ? '' : 's'}`;
-      else if (kind !== 'ancestor') more.textContent = 'no direct reports';
-      box.appendChild(more);
-      const go = () => setFocus(p.user_id);
-      box.addEventListener('click', go);
-      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    // ---- small helpers ----------------------------------------------------------------------
+    const byName = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' });
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+    const trail = (names) => (names && names.length ? names.join(' › ') : '—');
+    /** append() that skips null and flattens one level, like App.el does for children. */
+    const put = (parent, ...kids) => { for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) parent.append(k); return parent; };
+    const activate = (e, fn) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fn(); } };
+    const onEnter = (fn) => (e) => { if (e.key === 'Enter') { e.preventDefault(); fn(); } };
+    const btn = (label, run, cls = 'small') => el('button', { class: cls, type: 'button', onclick: (e) => run(e.currentTarget) }, label);
+
+    const rankOf = (role) => { const l = role && state.levelById.get(role.level_id); return l ? l.rank : Infinity; };
+    const sortRoles = (list) => [...list].sort((a, b) => rankOf(a) - rankOf(b) || byName(a.name, b.name));
+    const deptName = (id) => (state.deptById.get(id) || {}).name || '—';
+    const levelName = (id) => (state.levelById.get(id) || {}).name || '—';
+    const roleName = (id) => (state.roleById.get(id) || {}).name || '—';
+    const personName = (id) => (state.personById.get(id) || {}).full_name || '—';
+    const roleLabel = (r) => `${r.name} · ${deptName(r.department_id)}`;
+    const deptOptions = () => [...state.s.departments].sort((a, b) => byName(a.name, b.name)).map((d) => ({ value: d.id, label: d.name }));
+    const rolesIn = (deptId) => sortRoles(state.s.roles.filter((r) => r.department_id === deptId));
+    const isLeadRole = (r) => (state.deptById.get(r.department_id) || {}).lead_role_id === r.id;
+    const permLabel = (key) => FLAGS[key] || SCOPES[key].label;
+    const permText = (key, v) => (typeof v === 'boolean' ? (v ? 'Yes' : 'No') : (SCOPES[key] && SCOPES[key].values[v]) || String(v));
+
+    function setTerms(t = {}) {
+      const one = String(t.level || 'Level'), many = String(t.levels || one + 's');
+      const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
+      const low = (w) => (w.slice(1) === w.slice(1).toLowerCase() ? w.charAt(0).toLowerCase() + w.slice(1) : w);      // Band → band; "JG" stays
+      const a = (/^[aeiou]/i.test(one) ? 'an ' : 'a ') + low(one);
+      Object.assign(T, { Level: cap(one), Levels: cap(many), level: low(one), levels: low(many), A: cap(a), a,
+        currency: t.salary_currency || '', period: t.salary_period === 'month' ? 'month' : 'year' });
+    }
+    const money = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    const isSet = (v) => v !== null && v !== undefined;
+    /** Only chart editors receive salary_min / salary_max, so this is false for everyone else. */
+    const hasPay = (l) => !!l && (isSet(l.salary_min) || isSet(l.salary_max));
+    /** "USD 60,000 – 85,000 per year", "up to …", "from …" or "No salary limit". */
+    function payText(l) {
+      const unit = T.currency ? T.currency + ' ' : '', per = ' per ' + T.period;
+      if (!hasPay(l)) return 'No salary limit';
+      if (!isSet(l.salary_min)) return `up to ${unit}${money(l.salary_max)}${per}`;
+      if (!isSet(l.salary_max)) return `from ${unit}${money(l.salary_min)}${per}`;
+      return `${unit}${money(l.salary_min)} – ${money(l.salary_max)}${per}`;
+    }
+
+    /** App.field with the label tied to its control. */
+    function field(label, control, hint) {
+      const box = App.field(label, control, hint);
+      if (!control.id) control.id = 'f-' + (++state.fieldIds);
+      box.firstChild.htmlFor = control.id;
       return box;
     }
-    function subtree(p, levels) {
-      const li = el('li'); li.appendChild(nodeEl(p, p.user_id === focus ? 'focus' : 'below'));
-      if (levels > 0 && p.children.length) { const ul = el('ul'); for (const c of p.children) ul.appendChild(subtree(c, levels - 1)); li.appendChild(ul); }
+    function facts(pairs, cls = 'facts') {
+      const dl = el('dl', cls);
+      for (const [k, v] of pairs) if (v !== null && v !== undefined) put(dl, el('dt', null, k), el('dd', null, v));
+      return dl;
+    }
+    function table(heads, rows, empty) {
+      const body = el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: heads.length, class: 'muted' }, empty || 'Nothing to show.')));
+      return el('div', 'scroll-x', el('table', null, el('thead', null, el('tr', null, heads.map((h) => el('th', null, h)))), body));
+    }
+    const saidNode = (m) => el('div', { class: 'notice said' + (m.error ? ' error' : ''), role: 'status' }, m.text);
+    /** The pending message, if it belongs to section `id`. */
+    function saidAt(id) {
+      const m = state.said;
+      if (!m || m.shown || m.id !== id) return null;
+      m.shown = true;
+      return saidNode(m);
+    }
+    const section = (id, title, ...kids) => put(el('section', { class: 'section', id: 'sec-' + id }, el('h2', null, title)), saidAt(id), ...kids);
+    const personLink = (p) => el('button', { class: 'link', type: 'button', onclick: () => openProfile(p.id) }, p.full_name);
+    function statusBadge(p) {
+      if (p.status === 'active') return el('span', 'badge good', p.end_date ? `Active until ${App.fmtDay(p.end_date)}` : 'Active');
+      if (p.status === 'upcoming') return el('span', 'badge accent', `Starts ${App.fmtDay(p.start_date)}`);
+      return el('span', 'badge', p.end_date ? `Left ${App.fmtDay(p.end_date)}` : 'Not in the chart');
+    }
+
+    // ---- data ---------------------------------------------------------------------------------
+    function index(s) {
+      state.s = s;
+      setTerms(s.terms);
+      state.levels = [...s.levels].sort((a, b) => a.rank - b.rank);
+      state.levelById = new Map(s.levels.map((l) => [l.id, l]));
+      state.deptById = new Map(s.departments.map((d) => [d.id, d]));
+      state.roleById = new Map(s.roles.map((r) => [r.id, r]));
+      state.personById = new Map(s.people.map((p) => [p.id, p]));
+      state.active = s.people.filter((p) => p.status === 'active').sort((a, b) => byName(a.full_name, b.full_name));
+      state.activeById = new Map(state.active.map((p) => [p.id, p]));
+      state.reportsOf = new Map();
+      for (const p of state.active) {
+        if (!state.activeById.has(p.manager_id)) continue;
+        if (!state.reportsOf.has(p.manager_id)) state.reportsOf.set(p.manager_id, []);
+        state.reportsOf.get(p.manager_id).push(p);
+      }
+    }
+    async function reload() { index(await App.org('/structure')); }
+    /** After a successful write: load /structure again and draw the current tab, with an optional message
+        (or a function that makes it once the fresh structure, and with it the company's words, is in). */
+    async function refresh(said) {
+      try { await reload(); state.said = (typeof said === 'function' ? said() : said) || null; }
+      catch (e) { state.said = { id: 'top', text: 'Saved, but the page could not be refreshed: ' + e.message, error: true }; }
+      render();
+    }
+    /** One write from an inline control: disabled while it runs, the server's message next to it on
+        failure, reload and re-render on success. Resolves to true when the write went through. */
+    async function write(control, call, said) {
+      const host = control.parentNode;
+      let note = host.querySelector(':scope > .notice');
+      if (note) App.notice(note, '');
+      control.disabled = true;
+      let result;
+      try { result = await call(); }
+      catch (e) {
+        control.disabled = false;
+        if (!note) { note = el('div', 'notice'); host.append(note); }
+        App.notice(note, e.message, true);
+        return false;
+      }
+      await refresh(typeof said === 'function' ? () => said(result) : said);
+      return true;
+    }
+
+    // ---- tabs and the URL hash ----------------------------------------------------------------
+    /* The address (#…) says what the page shows; other pages (the shared nav's search, the home page) link here with it.
+         tab=chart|team|roles|people|structure|profile   the tab (default: My chart, or what role / dept / person below imply)
+         focus=<person id>&up=<n>&down=<n>               My chart: centred on that person, n levels of managers up and reports down
+         view=titles                                     Roles: "Titles by <level>" instead of "Reporting lines"
+         dept=<department id>                            Team: that department (the default tab); with tab=roles: the Roles filter
+         role=<role id>                                  opens that role's details (on the Roles tab unless tab= says otherwise)
+         person=<person id>                              opens that person's profile (on My chart, centred on them, unless tab= says otherwise)
+       role and person are links to follow once: after opening, the address keeps only the view, so the same link works again. */
+    function readHash() {
+      const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+      const depth = (key) => Math.max(0, parseInt(h.get(key), 10) || 0);
+      state.tab = h.get('tab') || (h.get('role') ? 'roles' : h.get('dept') ? 'team' : 'chart');
+      if (state.tab === 'roles' || h.get('view')) state.rolesView = h.get('view') === 'titles' ? 'titles' : 'lines';
+      state.linkRole = h.get('role') || null;
+      state.linkPerson = h.get('person') || null;
+      state.linkDept = h.get('dept') || null;
+      if (h.get('dept')) { if (state.tab === 'roles') state.rolesDept = h.get('dept'); else state.teamDept = h.get('dept'); }
+      if (h.get('focus')) state.focus = h.get('focus');
+      if (h.get('up')) state.up = depth('up');
+      if (h.get('down')) state.down = depth('down');
+      // a linked person centres My chart on them (when they are in it today)
+      const linked = state.linkPerson && personByLink(state.linkPerson);
+      if (linked && state.tab === 'chart' && !h.get('focus') && state.activeById.has(linked.id)) setFocusOnly(linked.id);
+    }
+    /** The address for what is shown now. */
+    function hashNow() {
+      const h = new URLSearchParams({ tab: state.tab });
+      if (state.focus && state.tab === 'chart') { h.set('focus', state.focus); h.set('up', state.up); h.set('down', state.down); }
+      if (state.tab === 'team' && state.teamDept) h.set('dept', state.teamDept);
+      if (state.tab === 'roles' && state.rolesDept) h.set('dept', state.rolesDept);
+      if (state.tab === 'roles' && state.rolesView === 'titles') h.set('view', 'titles');
+      return '#' + h;
+    }
+    function writeHash() {
+      const next = hashNow();
+      if (location.hash !== next) { state.ownHash = next; location.hash = next; }
+    }
+    function go(tab) { state.tab = tab; writeHash(); render(); }
+    const setFocusOnly = (id) => { state.focus = id; state.up = 1; state.down = 1; };
+    /** The person a link names: by person id, or by login id (what older links and the Plane side carry). */
+    const personByLink = (id) => state.personById.get(id) || state.s.people.find((x) => x.user_id === id) || null;
+    /** render() for an address that was just read: a linked role or person opens in its dialog; a link that
+        names something not in the chart says so. The address then keeps only the view (replaced, not a new step). */
+    function drawLinked() {
+      const roleId = state.linkRole, r = state.roleById.get(roleId);
+      const personId = state.linkPerson, p = personId ? personByLink(personId) : null;
+      const deptId = state.linkDept;
+      Object.assign(state, { linkRole: null, linkPerson: null, linkDept: null });
+      const missing = [roleId && !r ? 'The linked role is not in the role map; it may have been retired.' : null,
+        personId && !p ? 'The linked person is not in the org chart, or you may not see them.' : null,
+        deptId && !state.deptById.has(deptId) ? 'The linked department is not in the org chart; it may have been retired or merged.' : null].filter(Boolean);
+      if (missing.length) state.said = { id: 'top', text: missing.join(' '), error: true };
+      render();
+      if (roleId || personId || deptId) { const next = hashNow(); if (location.hash !== next) history.replaceState(null, '', next); }
+      if (r) openRole(r);
+      else if (p) openProfile(p.id);
+    }
+    function setFocus(id) { state.focus = id; state.up = 1; state.down = 1; writeHash(); render(); }
+
+    function renderTabs(tabs) {
+      const bar = $('tabs'), ids = tabs.map(([id]) => id).join();
+      if (bar.dataset.ids !== ids) {          // rebuilt only when the set of tabs changes, so a tab keeps keyboard focus
+        bar.dataset.ids = ids;
+        put(clear(bar), tabs.map(([id, label]) => el('button', { type: 'button', role: 'tab', id: 'tab-' + id, 'aria-controls': 'panel', onclick: () => go(id) }, label)));
+      }
+      for (const b of bar.children) b.setAttribute('aria-selected', String(b.id === 'tab-' + state.tab));
+    }
+    function render() {
+      const s = state.s, bar = $('tabs'), panel = clear($('panel'));
+      const tabs = TABS.filter(([id]) => id !== 'structure' || s.can_edit);
+      if (!tabs.some(([id]) => id === state.tab)) state.tab = 'chart';
+      if (!s.levels.length && !s.roles.length && !s.can_edit) {
+        bar.classList.add('hidden');
+        panel.append(el('p', 'center muted', 'The org chart has not been set up yet.'));
+        return;
+      }
+      bar.classList.remove('hidden');
+      renderTabs(tabs);
+      panel.setAttribute('aria-labelledby', 'tab-' + state.tab);
+      try { RENDER[state.tab](panel); }
+      catch (e) { console.error(e); panel.append(el('p', 'notice error', 'Could not draw this tab: ' + e.message)); }
+      const m = state.said;
+      state.said = null;
+      if (!m) return;
+      if (!m.shown) panel.prepend(saidNode(m));          // no section claimed it: show it at the top of the tab
+      const target = m.focus && $(m.focus);
+      if (target) target.focus(); else panel.querySelector('.said').scrollIntoView({ block: 'nearest' });
+    }
+
+    // ---- My chart -----------------------------------------------------------------------------
+    function managersAbove(id) {            // nearest first
+      const out = [], seen = new Set([id]);
+      let p = state.activeById.get(id);
+      while (p && state.activeById.has(p.manager_id) && !seen.has(p.manager_id)) { p = state.activeById.get(p.manager_id); seen.add(p.id); out.push(p); }
+      return out;
+    }
+    function depthBelow(id, seen = new Set()) {
+      if (seen.has(id)) return 0;
+      seen.add(id);
+      const kids = state.reportsOf.get(id) || [];
+      return kids.length ? 1 + Math.max(...kids.map((c) => depthBelow(c.id, seen))) : 0;
+    }
+    function topPerson() {
+      const rank = (p) => (state.levelById.get(p.level_id) || { rank: Infinity }).rank;
+      const tops = state.active.filter((p) => !state.activeById.has(p.manager_id));
+      return tops.sort((a, b) => rank(a) - rank(b) || 0)[0] || state.active[0] || null;
+    }
+    function personNode(p, kind, pathChild) {
+      const kids = state.reportsOf.get(p.id) || [];
+      const more = el('span', 'more');
+      if (kind === 'ancestor') {
+        const others = kids.filter((c) => c !== pathChild).length;
+        if (others) more.append('also manages ', el('b', null, plural(others, 'other')));
+      } else more.textContent = kids.length ? plural(kids.length, 'direct report') : 'no direct reports';
+      const centre = () => setFocus(p.id);
+      return el('div', { class: 'node ' + kind, role: 'button', tabIndex: 0, onclick: centre, onkeydown: (e) => activate(e, centre) },
+        el('span', 'name' + (p.id === state.s.me_person_id ? ' me' : ''), p.full_name),
+        el('span', 'title', p.role_name || '—'),
+        p.level_name ? el('span', 'badge', p.level_name) : null,
+        more,
+        kind === 'focus' ? el('button', { class: 'link', type: 'button', onclick: (e) => { e.stopPropagation(); openProfile(p.id); } }, 'Profile') : null);
+    }
+    function personSubtree(p, depth, seen = new Set()) {
+      seen.add(p.id);
+      const li = el('li', null, personNode(p, p.id === state.focus ? 'focus' : 'below'));
+      const kids = (state.reportsOf.get(p.id) || []).filter((c) => !seen.has(c.id));
+      if (depth > 0 && kids.length) li.append(el('ul', null, kids.map((c) => personSubtree(c, depth - 1, seen))));
       return li;
     }
-    function renderChart() {
-      const tree = $('tree'); tree.textContent = '';
-      const f = people.get(focus); if (!f) { tree.appendChild(el('li', 'muted', 'Nobody to show.')); return; }
-      const ancestors = managersAbove(focus);           // nearest first
-      const shown = ancestors.slice(0, up).reverse();   // top-most first
-      const path = [...shown, f];
+    function renderChart(panel) {
+      const s = state.s, me = state.activeById.has(s.me_person_id) ? s.me_person_id : null;
+      if (!state.activeById.has(state.focus)) {
+        // A bookmark from the earlier page carries a login id rather than a person id.
+        const old = state.focus && state.active.find((p) => p.user_id === state.focus);
+        state.focus = old ? old.id : me || (topPerson() || {}).id || null;
+      }
+      const f = state.activeById.get(state.focus);
+      if (!f) { panel.append(el('p', 'center muted', 'Nobody is in the org chart yet.' + (s.can_edit ? ' Add people on the People tab.' : ''))); return; }
+      const above = managersAbove(f.id), depth = depthBelow(f.id);
+      const shown = above.slice(0, state.up).reverse(), chain = [...shown, f];      // top-most first
+      const tree = el('ul', 'tree');
       let host = tree;
-      for (let i = 0; i < shown.length; i++) {
-        const li = el('li'); li.appendChild(nodeEl(shown[i], 'ancestor', path[i + 1]));
-        const ul = el('ul'); li.appendChild(ul); host.appendChild(li); host = ul;
-      }
-      host.appendChild(subtree(f, down));
-      $('btn-up').disabled = up >= ancestors.length;
-      $('btn-down').disabled = down >= depthBelow(f);
-      $('btn-me').disabled = focus === me.id && up === 1 && down === 1;
-      $('depth-info').textContent = `${Math.min(up, ancestors.length)} level${Math.min(up, ancestors.length) === 1 ? '' : 's'} up · ${Math.min(down, depthBelow(f))} down`;
-      $('focus-info').textContent = `Centred on ${f.name}` + (ancestors.length ? ` · reports to ${ancestors[0].name}` : ' · top of the chart');
+      shown.forEach((p, i) => { const ul = el('ul'); host.append(el('li', null, personNode(p, 'ancestor', chain[i + 1]), ul)); host = ul; });
+      host.append(personSubtree(f, state.down));
+      const step = (key, id) => () => { state[key] += 1; writeHash(); render(); const b = $(id); if (b && !b.disabled) b.focus(); };
+      put(panel,
+        me ? null : el('p', 'muted', 'You are not in the org chart yet; showing it from the top. HR can add you on the People tab.'),
+        el('div', 'toolbar',
+          el('button', { type: 'button', id: 'btn-me', disabled: !me || (f.id === me && state.up === 1 && state.down === 1), onclick: () => setFocus(me) }, 'Centre on me'),
+          el('button', { type: 'button', id: 'btn-up', disabled: state.up >= above.length, onclick: step('up', 'btn-up') }, '↑ View up'),
+          el('button', { type: 'button', id: 'btn-down', disabled: state.down >= depth, onclick: step('down', 'btn-down') }, '↓ View down'),
+          el('span', 'secondary', `${plural(Math.min(state.up, above.length), 'level')} up · ${Math.min(state.down, depth)} down`),
+          el('span', 'spacer'),
+          el('span', 'secondary', `Centred on ${f.full_name}` + (above.length ? ` · reports to ${above[0].full_name}` : ' · top of the chart'))),
+        el('div', 'chart-scroll', tree),
+        el('p', 'legend', 'Click any person to centre the chart on them. "View up" adds the next manager above; "View down" adds the next level of reports below. Managers above show how many other people they manage.'));
     }
 
-    // ---- table + admin form ---------------------------------------------------------
-    function render() {
-      $('who').textContent = `Signed in as ${nameOf(me.id)} · ${chart.workspace.name} workspace`;
-      $('back-link').href = `/${slug}/`;
-      renderChart();
-      const body = $('rows'); body.textContent = '';
-      for (const p of [...people.values()].sort((a, b) => a.name.localeCompare(b.name))) {
-        const tr = el('tr');
-        const td1 = el('td'); const b = el('button', 'small', p.name); b.style.fontWeight = '600'; b.addEventListener('click', () => setFocus(p.user_id)); td1.appendChild(b); tr.appendChild(td1);
-        for (const t of [ROLE_NAMES[p.role] || p.role, p.title || '—', nameOf(p.manager_user_id)]) tr.appendChild(el('td', '', t));
-        tr.appendChild(el('td', 'num', String(p.children.length)));
-        const td = el('td'); if (chart.can_edit) { const e = el('button', 'small', 'Edit'); e.addEventListener('click', () => startEdit(p.user_id)); td.appendChild(e); } tr.appendChild(td);
-        body.appendChild(tr);
-      }
-      $('edit-form').classList.toggle('hidden', !chart.can_edit); $('edit-readonly').classList.toggle('hidden', chart.can_edit);
-      if (chart.can_edit) renderForm();
+    // ---- profiles (the dialog and the My profile tab) -----------------------------------------
+    function profileView(d, withTeam) {
+      const p = d.person, here = p.status === 'active';
+      const names = (list) => (list.length ? list.map((x) => x.full_name).sort(byName).join(', ') : 'None');
+      const view = el('div', null, facts([
+        ['Role', p.role_name || '—'],
+        [T.Level, p.level_name || '—'],
+        ['Department', trail(d.department_path)],
+        ['Manager', d.manager ? `${d.manager.full_name} (${d.manager.role_name})` : here ? 'No one: top of the chart' : '—'],
+        ['Direct reports', names(d.reports)],
+        withTeam ? ['Team', names(d.team.filter((x) => x.id !== p.id))] : null,
+        ['Status', statusBadge(p)],
+        p.email ? ['Email', p.email] : null,
+      ].filter(Boolean)));
+      if (d.history) put(view, el('h3', null, 'History'), table(['Date', 'Change', 'Role', 'Department', 'Changed by'], d.history.map((h) => el('tr', null,
+        el('td', null, App.fmtDay(h.effective_date)),
+        el('td', null, HISTORY[h.kind] || h.kind, h.cancelled_at ? [' ', el('span', 'badge', 'Cancelled')] : h.applied_at ? null : [' ', el('span', 'badge accent', 'Planned')]),
+        el('td', null, h.role_name || '—'), el('td', null, h.department_name || '—'), el('td', null, h.changed_by || '—'))), 'No history yet.'));
+      return view;
     }
-    function renderForm() {
-      const person = $('f-person'), manager = $('f-manager');
-      const prev = person.value;
-      person.textContent = '';
-      for (const m of chart.members) { const o = document.createElement('option'); o.value = m.user_id; o.textContent = nameOfRow(m) + (people.has(m.user_id) ? '' : ' (not in chart yet)'); person.appendChild(o); }
-      if (editing && [...person.options].some((o) => o.value === editing)) person.value = editing; else if ([...person.options].some((o) => o.value === prev)) person.value = prev;
-      const fill = () => {
-        const id = person.value; const row = people.get(id);
-        manager.textContent = ''; const none = document.createElement('option'); none.value = ''; none.textContent = 'Nobody (top of the chart)'; manager.appendChild(none);
-        for (const p of [...people.values()].filter((p) => p.user_id !== id).sort((a, b) => a.name.localeCompare(b.name))) { const o = document.createElement('option'); o.value = p.user_id; o.textContent = p.name; manager.appendChild(o); }
-        manager.value = row && row.manager_user_id && people.has(row.manager_user_id) ? row.manager_user_id : '';
-        $('f-role').value = row ? row.role : 'individual_contributor';
-        $('f-title').value = row ? (row.title || '') : '';
-        $('f-remove').classList.toggle('hidden', !row);
-        $('edit-title').textContent = row ? `Change ${row.name}` : 'Add a person to the chart';
+    function openProfile(id) {
+      const body = el('div', null, el('p', 'muted', 'Loading…'));
+      const shown = App.dialog({ title: personName(id) === '—' ? 'Profile' : personName(id), body });
+      App.org('/people/' + id).then((d) => put(clear(body), profileView(d, false)), (e) => put(clear(body), el('p', 'notice error', e.message)));
+      return shown;
+    }
+    function renderProfile(panel) {
+      const id = state.s.me_person_id;
+      if (!id) { panel.append(el('p', 'muted', 'Your login is not linked to an employee record yet. Until HR links it you are not in the org chart.')); return; }
+      const box = el('div');
+      const draw = (d) => put(clear(box), el('h3', null, d.person.full_name), profileView(d, true));
+      if (state.profile && state.profile.person.id === id) draw(state.profile); else box.append(el('p', 'muted', 'Loading…'));
+      panel.append(box);
+      App.org('/people/' + id).then((d) => { state.profile = d; if (box.isConnected) draw(d); },
+        (e) => { if (box.isConnected) put(clear(box), el('p', 'notice error', 'Could not load your profile: ' + e.message)); });
+    }
+
+    // ---- Team ---------------------------------------------------------------------------------
+    function clockCell(m) {
+      if (m.clock === 'in') return [el('span', 'dot good'), `In since ${App.fmtTime(m.clock_since)}`, m.clock_flagged ? ' ' : null, m.clock_flagged ? el('span', 'badge critical', 'Open over 14 h') : null];
+      return [{ out: 'Out', not_in: 'Not yet in' }[m.clock] || '—'];
+    }
+    function teamView(t) {
+      const rows = t.members.map((m) => el('tr', null,
+        el('td', null, personLink(m), m.id === t.lead_person_id ? [' ', el('span', 'badge accent', 'Department lead')] : null),
+        el('td', null, m.role_name || '—'), el('td', null, m.level_name || '—'),
+        el('td', null, clockCell(m)),
+        el('td', null, m.on_leave ? el('span', 'badge warn', 'On approved leave') : '—'),
+        el('td', 'num', m.open_tasks === null || m.open_tasks === undefined ? '—' : m.open_tasks)));
+      return [
+        el('p', 'secondary', `${trail(t.department.path)} · ${plural(t.members.length, 'person', 'people')}`),
+        t.detail ? null : el('p', 'muted', 'You can see who is in this team, but not their status.'),
+        table(['Person', 'Role', T.Level, 'Clock', 'Leave', 'Open tasks'], rows, 'Nobody is in this department today.'),
+      ];
+    }
+    function renderTeam(panel) {
+      const s = state.s;
+      if (!s.departments.length) { panel.append(el('p', 'muted', 'There are no departments yet.')); return; }
+      if (!state.deptById.has(state.teamDept)) {
+        const mine = (state.personById.get(s.me_person_id) || {}).department_id;
+        state.teamDept = state.deptById.has(mine) ? mine : deptOptions()[0].value;
+      }
+      const want = state.teamDept, box = el('div');
+      const pick = App.options(el('select', { id: 'team-dept', onchange: () => { state.teamDept = pick.value; writeHash(); render(); $('team-dept').focus(); } }), deptOptions(), want);
+      const draw = (t) => put(clear(box), teamView(t));
+      if (state.team && state.team.department.id === want) draw(state.team); else box.append(el('p', 'muted', 'Loading…'));
+      put(panel, el('div', 'toolbar', el('label', { for: 'team-dept' }, 'Department'), pick), box);
+      App.org('/team', { query: { department: want } }).then((t) => { state.team = t; if (box.isConnected) draw(t); },
+        (e) => { if (box.isConnected) put(clear(box), el('p', 'notice error', 'Could not load this team: ' + e.message)); });
+    }
+
+    // ---- Roles (the role map as a tree) -------------------------------------------------------
+    function roleNode(r, kind, elsewhere) {
+      const holders = r.holder_ids.map(personName);
+      const open = () => openRole(r);
+      return el('div', { class: `node ${kind}${r.vacant ? ' vacant' : ''}`, role: 'button', tabIndex: 0, onclick: open, onkeydown: (e) => activate(e, open) },
+        el('span', 'name', r.name),
+        el('span', 'badge', levelName(r.level_id)),
+        isLeadRole(r) ? el('span', 'badge accent', 'lead role') : null,
+        el('span', 'title', deptName(r.department_id)),
+        el('span', holders.length ? 'who' : 'who muted', holders.length ? holders.join(', ') : 'Vacant'),
+        r.acting_person_id ? el('span', 'who', `Acting: ${personName(r.acting_person_id)}`) : null,
+        elsewhere ? el('span', 'more', `+ ${plural(elsewhere, 'role')} in other departments`) : null);
+    }
+    /** `keep` limits the tree to one department; roles left out are counted on their parent. */
+    function roleSubtree(r, kids, keep, seen = new Set()) {
+      seen.add(r.id);
+      const all = (kids.get(r.id) || []).filter((c) => !seen.has(c.id));
+      const below = keep ? all.filter(keep) : all;
+      const li = el('li', null, roleNode(r, 'below', all.length - below.length));
+      if (below.length) li.append(el('ul', null, below.map((c) => roleSubtree(c, kids, keep, seen))));
+      return li;
+    }
+    /** The roles as trees of reporting lines; `only` limits them to one department. */
+    function rolesForest(only) {
+      const s = state.s;
+      const kids = new Map();
+      for (const r of sortRoles(s.roles)) if (state.roleById.has(r.reports_to_role_id)) kids.set(r.reports_to_role_id, [...(kids.get(r.reports_to_role_id) || []), r]);
+      const forest = el('div', 'forest');
+      if (!only) {
+        for (const r of sortRoles(s.roles.filter((x) => !state.roleById.has(x.reports_to_role_id)))) forest.append(el('ul', 'tree', roleSubtree(r, kids, null)));
+      } else {
+        // The department's top roles are those whose parent role is outside it; each group hangs under that outside parent.
+        const inDept = (r) => !!r && r.department_id === only;
+        const groups = new Map();
+        for (const r of rolesIn(only)) {
+          const parent = state.roleById.get(r.reports_to_role_id);
+          if (!inDept(parent)) groups.set(parent || null, [...(groups.get(parent || null) || []), r]);
+        }
+        for (const [parent, tops] of groups) {
+          const items = tops.map((r) => roleSubtree(r, kids, inDept));
+          if (parent) forest.append(el('ul', 'tree', el('li', null, roleNode(parent, 'ancestor', 0), el('ul', null, items))));
+          else for (const li of items) forest.append(el('ul', 'tree', li));
+        }
+      }
+      return forest.children.length ? el('div', 'chart-scroll', forest) : el('p', 'muted', only ? 'This department has no roles yet.' : 'There are no roles yet.');
+    }
+    /** The job titles side by side: one row per step of the ladder (top first), one column per department;
+        `only` limits it to one department. A chart editor opens a title to edit it and adds one with "+". */
+    function titlesGrid(only) {
+      const s = state.s, edit = s.can_edit;
+      const depts = deptOptions().filter((d) => !only || d.value === only);
+      if (!state.levels.length) return el('p', 'muted', `There are no ${T.levels} yet.`);
+      if (!depts.length) return el('p', 'muted', 'There are no departments yet.');
+      const at = new Map();                    // "level|department" → the roles there
+      for (const r of s.roles) { const key = r.level_id + '|' + r.department_id; at.set(key, [...(at.get(key) || []), r]); }
+      const cell = (l, d) => {
+        const here = (at.get(l.id + '|' + d.value) || []).sort((a, b) => byName(a.name, b.name)), addId = `add-${l.id}-${d.value}`;
+        const title = (r) => el('button', { class: 'link', type: 'button', id: 'title-' + r.id,
+          onclick: () => (edit ? roleDialog(r, {}, 'title-' + r.id) : openRole(r)) }, r.name);
+        return el('td', null,
+          here.length ? el('ul', null, here.map((r) => el('li', null, title(r),
+            el('span', 'count', r.holder_ids.length ? plural(r.holder_ids.length, 'person', 'people') : 'Vacant')))) : edit ? null : el('span', 'muted', '—'),
+          edit ? el('button', { class: 'small add', type: 'button', id: addId, title: `Add a role in ${d.label} on ${l.name}`, 'aria-label': `Add a role in ${d.label} on ${l.name}`,
+            onclick: () => roleDialog(null, { department_id: d.value, level_id: l.id }, addId) }, '+') : null);
       };
-      person.onchange = () => { editing = person.value; fill(); };
-      fill();
+      return el('div', 'scroll-x', el('table', { class: 'grid', 'aria-label': `Job titles by ${T.level} and department` },
+        el('thead', null, el('tr', null, el('th', { scope: 'col' }, T.Level), depts.map((d) => el('th', { scope: 'col' }, d.label)))),
+        el('tbody', null, state.levels.map((l) => el('tr', null,
+          el('th', { scope: 'row' }, l.name, hasPay(l) ? el('span', 'pay', payText(l)) : null),
+          depts.map((d) => cell(l, d)))))));
     }
-    function startEdit(id) { editing = id; renderForm(); $('edit-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-    async function save() {
-      const n = $('f-notice'); n.textContent = ''; n.classList.remove('error'); $('f-save').disabled = true;
-      try {
-        const r = await api('/org/api/people?workspace=' + encodeURIComponent(slug), { method: 'POST', body: JSON.stringify({
-          user_id: $('f-person').value, manager_user_id: $('f-manager').value || null, role: $('f-role').value, title: $('f-title').value.trim() || null }) });
-        editing = r.person.user_id; await load(); n.textContent = 'Saved.';
-      } catch (e) { n.textContent = e.message; n.classList.add('error'); }
-      $('f-save').disabled = false;
+    function renderRoles(panel) {
+      const s = state.s;
+      if (!state.deptById.has(state.rolesDept)) state.rolesDept = '';
+      const only = state.rolesDept, titles = state.rolesView === 'titles';
+      const pick = App.options(el('select', { id: 'roles-dept', onchange: () => { state.rolesDept = pick.value; writeHash(); render(); $('roles-dept').focus(); } }),
+        [{ value: '', label: 'All departments' }, ...deptOptions()], only);
+      const show = (view) => () => { state.rolesView = view; writeHash(); render(); $('roles-view-' + view).focus(); };
+      const views = el('div', { class: 'seg', role: 'group', 'aria-label': 'How to show the roles' },
+        [['lines', 'Reporting lines'], ['titles', `Titles by ${T.level}`]].map(([view, label]) =>
+          el('button', { type: 'button', id: 'roles-view-' + view, 'aria-pressed': String(state.rolesView === view), onclick: show(view) }, label)));
+      put(panel,
+        el('div', 'toolbar', views, el('label', { for: 'roles-dept' }, 'Department'), pick, el('span', 'spacer'),
+          el('span', 'secondary', `${plural(s.roles.length, 'role')} · ${plural(s.roles.filter((r) => r.vacant).length, 'vacant role')}`)),
+        titles ? titlesGrid(only) : rolesForest(only),
+        el('p', 'legend', !titles ? 'Each box is a role, under the role it reports to. A dashed box is a vacant role. Click a role for its details.'
+          : `Each row is ${T.a} of the ladder, top first; each column is a department. A cell lists the job titles (roles) on that ${T.level} in that department, with how many people hold each. `
+            + (s.can_edit ? `Click a title to edit the role; + adds a role in that department on that ${T.level}.` : 'Click a title for its details.')));
     }
-    async function remove() {
-      const n = $('f-notice'); n.textContent = ''; n.classList.remove('error');
-      const id = $('f-person').value; const row = people.get(id); if (!row) return;
-      if (!confirm(`Remove ${row.name} from the org chart?${row.children.length ? ' ' + row.children.length + ' direct report(s) will move up to ' + nameOf(row.manager_user_id) + '.' : ''}`)) return;
-      try { const r = await api('/org/api/people/' + id + '?workspace=' + encodeURIComponent(slug), { method: 'DELETE' }); editing = null; if (focus === id) focus = me.id; await load(); n.textContent = `Removed. ${r.reports_moved} report(s) moved up.`; }
-      catch (e) { n.textContent = e.message; n.classList.add('error'); }
+    function openRole(r) {
+      const d = state.deptById.get(r.department_id), above = state.roleById.get(r.reports_to_role_id);
+      const holders = r.holder_ids.map((id) => state.personById.get(id)).filter(Boolean);
+      const acting = state.personById.get(r.acting_person_id);
+      const body = facts([
+        ['Department', d ? trail(d.path) : '—'],
+        [T.Level, levelName(r.level_id)],
+        ['Reports to', above ? roleLabel(above) : 'No one: top of the chart'],
+        ['Held by', holders.length ? holders.flatMap((p, i) => [i ? ', ' : null, personLink(p)]) : 'Vacant'],
+        acting ? ['Acting holder', personLink(acting)] : null,
+        isLeadRole(r) ? ['Lead role', `Leads ${d.name}`] : null,
+      ].filter(Boolean));
+      return App.dialog({ title: r.name, body, actions: state.s.can_edit ? [{ label: 'Edit role', run: async (close) => { close(null); roleDialog(r); } }] : [] });
     }
-    $('f-save').addEventListener('click', save); $('f-remove').addEventListener('click', remove);
-    $('btn-me').addEventListener('click', () => setFocus(me.id));
-    $('btn-up').addEventListener('click', () => { up += 1; writeHash(); renderChart(); });
-    $('btn-down').addEventListener('click', () => { down += 1; writeHash(); renderChart(); });
-    window.addEventListener('hashchange', () => { readHash(); if (chart) render(); });
 
+    // ---- People -------------------------------------------------------------------------------
+    function renderPeople(panel) {
+      const s = state.s, edit = s.can_edit;
+      const heads = ['Name', 'Role', 'Department', T.Level, 'Manager', 'Status', 'Login', ...(edit ? [''] : [])];
+      const wrap = table(heads, []), body = wrap.querySelector('tbody');
+      const everyone = [...s.people].sort((a, b) => byName(a.full_name, b.full_name));
+      const fill = () => {
+        const q = state.search.trim().toLowerCase();
+        const list = everyone.filter((p) => !q || [p.full_name, p.email, p.role_name, p.department_name, p.level_name].some((v) => v && v.toLowerCase().includes(q)));
+        put(clear(body), list.length ? list.map((p) => el('tr', null,
+          el('td', null, personLink(p)), el('td', null, p.role_name || '—'), el('td', null, p.department_name || '—'), el('td', null, p.level_name || '—'),
+          el('td', null, p.manager_id ? personName(p.manager_id) : '—'), el('td', null, statusBadge(p)),
+          el('td', null, p.user_id ? 'Linked' : el('span', 'muted', 'No login')),
+          edit ? el('td', 'actions', btn('Edit', () => personDialog(p))) : null))
+          : el('tr', null, el('td', { colSpan: heads.length, class: 'muted' }, q ? 'Nobody matches the search.' : 'Nobody is in the org chart yet.')));
+      };
+      const search = el('input', { type: 'search', placeholder: `Search by name, role, department or ${T.level}`, 'aria-label': 'Search people', value: state.search,
+        oninput: () => { state.search = search.value; fill(); } });
+      fill();
+      put(panel,
+        el('div', 'toolbar', search, el('span', 'spacer'),
+          edit ? el('button', { class: 'primary', type: 'button', disabled: !s.roles.length, title: s.roles.length ? null : 'Add roles on the Structure tab first', onclick: () => personDialog(null) }, 'Add a person') : null),
+        saidAt('people'), wrap,
+        edit ? parkedSection() : null, edit ? pendingSection() : null);
+    }
+    function parkedSection() {
+      const list = state.s.parked_logins || [];
+      return section('parked', 'Parked logins',
+        el('p', 'muted', 'Logins with no employee record: they can sign in to Plane but are not in the org chart.'),
+        list.length ? el('ul', 'plain', list.map((m) => el('li', null, el('span', null, m.name), el('span', 'muted', m.email || ''), btn('Claim', () => claimDialog(m)))))
+          : el('p', 'muted', 'None: every login is linked to a person.'));
+    }
+    function pendingSection() {
+      const list = state.s.pending_changes || [];
+      return section('pending', 'Planned changes',
+        list.length ? el('ul', 'plain', list.map((c) => el('li', null,
+          el('span', null, `${c.full_name} moves to ${c.role_name || 'a new role'}${c.department_name ? ' in ' + c.department_name : ''} on ${App.fmtDay(c.effective_date)}`),
+          btn('Cancel', (b) => write(b, () => App.org(`/people/${c.person_id}/cancel-pending`, { method: 'POST' }),
+            { id: 'pending', text: `Cancelled the planned role change for ${c.full_name}.` })))))
+          : el('p', 'muted', 'No role changes are waiting for their effective date.'));
+    }
+    function claimDialog(m) {
+      const free = state.s.people.filter((p) => !p.user_id).sort((a, b) => byName(a.full_name, b.full_name));
+      const about = (p) => [p.full_name, p.role_name, p.status === 'upcoming' ? `starts ${App.fmtDay(p.start_date)}` : p.status === 'left' ? 'left' : null].filter(Boolean).join(' · ');
+      const pick = App.options(el('select'), free.length ? free.map((p) => ({ value: p.id, label: about(p) }))
+        : [{ value: '', label: 'Everyone in the chart already has a login' }]);
+      const body = el('div', null,
+        el('p', 'secondary', `${m.name}${m.email ? ` (${m.email})` : ''} can sign in but has no employee record. Link the login to a person who has none, or create a new person with it.`),
+        field('Link to an existing person without a login', pick));
+      return App.dialog({ title: 'Claim a parked login', body, actions: [
+        { label: 'Link to this person', primary: true, run: async (close) => {
+          if (!pick.value) throw new Error('There is no one to link to; create a new person instead.');
+          const who = personName(pick.value);
+          await App.org('/people/' + pick.value, { method: 'PATCH', body: { user_id: m.user_id } });
+          close(true);
+          await refresh({ id: 'parked', text: `Linked the login of ${m.name} to ${who}.` });
+        } },
+        { label: 'Create a new person…', run: async (close) => { close(null); personDialog(null, { full_name: m.name, email: m.email, user_id: m.user_id }); } },
+      ] });
+    }
+
+    /** Add, edit, move or end a person. `p` is a row of /structure people, or null for a new person (`preset` pre-fills it). */
+    function personDialog(p, preset = {}) {
+      const s = state.s, isNew = !p, from = p || preset;
+      const name = el('input', { type: 'text', value: from.full_name || '', maxLength: 200 });
+      const email = el('input', { type: 'email', value: from.email || '', maxLength: 254 });
+      const role = el('select'), reportsTo = el('select'), login = el('select');
+      const start = el('input', { type: 'date', value: s.today });
+      const effective = el('input', { type: 'date', value: s.today });
+      const end = el('input', { type: 'date', value: (p && p.end_date) || '' });
+
+      role.append(el('option', { value: '' }, 'Choose a role…'));
+      for (const d of deptOptions()) {
+        const roles = rolesIn(d.value);
+        if (roles.length) role.append(el('optgroup', { label: d.label }, roles.map((r) => el('option', { value: r.id }, `${r.name} · ${levelName(r.level_id)}`))));
+      }
+      const hadRole = p && state.roleById.has(p.role_id) ? p.role_id : '';
+      role.value = hadRole;
+
+      // What the role map says for a role; a person's own reporting role counts only while it differs from that.
+      const mapRole = (roleId) => { const r = state.roleById.get(roleId); return (r && state.roleById.get(r.reports_to_role_id)) || null; };
+      const kept = p && state.roleById.has(p.reports_to_role_id) && p.reports_to_role_id !== (mapRole(hadRole) || {}).id ? p.reports_to_role_id : '';
+      const fillReports = (value) => {
+        const r = state.roleById.get(role.value), fallback = mapRole(role.value);
+        App.options(reportsTo, [
+          { value: '', label: 'As the role map says: ' + (fallback ? fallback.name : r ? 'no one (top of the chart)' : 'choose a role first') },
+          ...(r ? sortRoles(s.roles.filter((x) => rankOf(x) < rankOf(r) && x !== fallback)).map((x) => ({ value: x.id, label: roleLabel(x) })) : []),
+        ], value);
+      };
+      fillReports(kept);
+      role.addEventListener('change', () => fillReports(''));       // a new role follows the role map unless told otherwise
+
+      const logins = [...(s.parked_logins || [])];
+      if (p && p.user_id) logins.unshift((s.members || []).find((m) => m.user_id === p.user_id) || { user_id: p.user_id, name: p.display_name, email: null });
+      App.options(login, [{ value: '', label: 'No login' }, ...logins.map((m) => ({ value: m.user_id, label: m.email ? `${m.name} (${m.email})` : m.name }))], from.user_id || '');
+
+      const moving = () => !isNew && (role.value !== hadRole || reportsTo.value !== kept);
+      const endChanged = () => !isNew && (end.value || null) !== (p.end_date || null);
+      const payload = () => {
+        const fullName = name.value.trim(), mail = email.value.trim() || null;
+        if (!fullName) throw new Error('Type the full name.');
+        if (!role.value && (isNew || moving())) throw new Error('Choose a role.');
+        if (isNew) return { full_name: fullName, email: mail, role_id: role.value, reports_to_role_id: reportsTo.value || null, user_id: login.value || null, start_date: start.value || null };
+        const b = {};                       // only what changed, so an untouched field is never re-checked
+        if (fullName !== p.full_name) b.full_name = fullName;
+        if (mail !== (p.email || null)) b.email = mail;
+        if ((login.value || null) !== (p.user_id || null)) b.user_id = login.value || null;
+        if (moving()) Object.assign(b, { role_id: role.value, reports_to_role_id: reportsTo.value || null, effective_date: effective.value || null });
+        if (endChanged()) b.end_date = end.value || null;
+        return b;
+      };
+      const send = async (dry) => App.org(isNew ? '/people' : '/people/' + p.id, { method: isNew ? 'POST' : 'PATCH', body: payload(), query: dry ? { dry_run: 1 } : {} });
+
+      const effectiveBox = field('Effective date', effective, 'The day the new role starts. A later date is kept as a planned change.');
+      const review = el('div');
+      const body = el('div', null,
+        el('div', 'fields',
+          field('Full name', name), field('Email', email), field('Role', role), field('Reports to role', reportsTo),
+          field('Login', login, 'Optional: the Plane login this person signs in with.'),
+          isNew ? field('Start date', start) : null, effectiveBox,
+          isNew ? null : field('End date', end, 'Clear it to bring them back.')),
+        review);
+      const showReview = (r) => {
+        const v = r.preview, notes = [...v.notes];
+        if (r.moving) notes.push(r.applies_now ? 'The role change applies now.' : `The role change is planned for ${App.fmtDay(r.effective_date)}.`);
+        if (endChanged()) notes.push(end.value ? `End date set to ${App.fmtDay(end.value)}.` : 'End date cleared: they come back into the chart.');
+        if (isNew && start.value > s.today) notes.push(`They appear in the chart from ${App.fmtDay(start.value)}.`);
+        put(clear(review), el('div', 'review',
+          facts([
+            ['Lands in', v.department ? trail(v.department.path) : '—'],
+            ['Role', v.role.name],
+            [T.Level, v.level.name],
+            ['Reports to role', v.reports_to_role ? v.reports_to_role.name : 'No one'],
+            ['Manager', v.manager ? `${v.manager.name} (${v.manager.role})` : 'No one: top of the chart'],
+          ], ''),
+          notes.length ? el('ul', null, notes.map((n) => el('li', null, n))) : null));
+      };
+
+      let reviewed = false;
+      const shown = App.dialog({ title: isNew ? 'Add a person' : `Edit ${p.full_name}`, body, actions: [
+        { label: 'Review', primary: true, run: async () => { showReview(await send(true)); reviewed = true; save.classList.remove('hidden'); } },
+        { label: 'Save', primary: true, run: async (close) => {
+          if (!reviewed) throw new Error('Review the change first.');
+          if (endChanged() && end.value && !confirm(`Set the end date of ${p.full_name} to ${App.fmtDay(end.value)}? They leave the org chart on that day.`)) return;
+          const r = await send(false);
+          close(true);
+          const what = isNew ? `Added ${r.person.full_name}.` : r.notes && r.notes.length ? `${r.person.full_name}: ${r.notes.join('; ')}.` : `Nothing changed for ${r.person.full_name}.`;
+          await refresh({ id: 'people', text: what });
+        } },
+      ] });
+      // App.dialog builds the buttons; Save stays hidden until a review matches what is in the form.
+      const save = [...body.parentNode.querySelectorAll(':scope > .row-actions > button')].find((b) => b.textContent === 'Save');
+      const stale = () => { reviewed = false; save.classList.add('hidden'); clear(review); effectiveBox.classList.toggle('hidden', !moving()); };
+      body.addEventListener('input', stale);
+      body.addEventListener('change', stale);
+      stale();
+      return shown;
+    }
+
+    // ---- Structure: the ladder (levels, or whatever the company calls them) -------------------
+    /** A one-field dialog for a name. `save(name)` does the write; `said(name)` is the message afterwards. */
+    function nameDialog({ title, label, value = '', limit = 160, save, said }) {
+      const input = el('input', { type: 'text', value, maxLength: limit });
+      const shown = App.dialog({ title, body: field(label, input), actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const name = input.value.trim();
+        if (!name) throw new Error('Type a name.');
+        await save(name);
+        close(true);
+        await refresh(said(name));
+      } }] });
+      input.addEventListener('keydown', onEnter(() => input.closest('dialog').querySelector('.row-actions button').click()));
+      input.select();
+      return shown;
+    }
+    function levelsSection() {
+      const order = state.levels.map((l) => l.id);
+      const move = (i, by) => (b) => {
+        const next = [...order];
+        [next[i], next[i + by]] = [next[i + by], next[i]];
+        write(b, () => App.org('/levels/reorder', { method: 'POST', body: { order: next } }));
+      };
+      const list = el('ol', 'ladder', state.levels.map((l, i) => el('li', null, el('div', 'row',
+        el('span', 'name', l.name), el('span', 'muted', plural(l.role_count, 'role')),
+        el('button', { class: 'small', type: 'button', title: 'Move up', 'aria-label': `Move ${l.name} up`, disabled: i === 0, onclick: (e) => move(i, -1)(e.currentTarget) }, '↑'),
+        el('button', { class: 'small', type: 'button', title: 'Move down', 'aria-label': `Move ${l.name} down`, disabled: i === order.length - 1, onclick: (e) => move(i, 1)(e.currentTarget) }, '↓'),
+        btn('Rename', () => nameDialog({ title: `Rename the ${T.level} "${l.name}"`, label: `${T.Level} name`, value: l.name, limit: 120,
+          save: (name) => App.org('/levels/' + l.id, { method: 'PATCH', body: { name } }), said: (name) => ({ id: 'levels', text: `Renamed "${l.name}" to "${name}".` }) })),
+        btn('Retire', (b) => { if (confirm(`Retire the ${T.level} "${l.name}"?`)) write(b, () => App.org('/levels/' + l.id, { method: 'DELETE' }), { id: 'levels', text: `Retired the ${T.level} "${l.name}".` }); }, 'small danger')),
+        payRow(l))));
+
+      // What the company calls a step of the ladder: one of the usual words, or its own.
+      const word = state.s.terms ? String(state.s.terms.level) : 'Level', usual = LEVEL_TERMS.includes(word);
+      const saveTerm = (control, value) => write(control, () => App.org('/settings', { method: 'PATCH', body: { level_term: value } }),
+        () => ({ id: 'levels', text: `A step of the ladder is now called "${state.s.terms.level}".`, focus: 'level-term' }));
+      const term = App.options(el('select', { id: 'level-term' }), [...LEVEL_TERMS.map((v) => ({ value: v, label: v })), { value: '', label: 'Other…' }], usual ? word : '');
+      const own = el('input', { type: 'text', id: 'level-term-own', class: 'short', value: usual ? '' : word, maxLength: 30, placeholder: 'Your word', 'aria-label': 'Your company\'s own word for a step of the ladder' });
+      const saveOwn = btn('Save', (b) => {
+        const v = own.value.trim();
+        if (v) saveTerm(b, v); else own.focus();
+      }, null);
+      const showOwn = () => { for (const node of [own, saveOwn]) node.classList.toggle('hidden', term.value !== ''); };
+      showOwn();
+      term.addEventListener('change', async () => {
+        showOwn();
+        if (term.value === '') { own.focus(); return; }
+        if (term.value !== word && !(await saveTerm(term, term.value))) { term.value = usual ? word : ''; showOwn(); }
+      });
+      own.addEventListener('keydown', onEnter(() => saveOwn.click()));
+
+      // The units of every salary limit of the ladder.
+      const currency = el('input', { type: 'text', id: 'pay-currency', class: 'short', value: T.currency, maxLength: 8, placeholder: 'USD', 'aria-label': 'Salary currency' });
+      const period = App.options(el('select', { id: 'pay-period', 'aria-label': 'Salary limits are per year or per month' }),
+        [{ value: 'year', label: 'per year' }, { value: 'month', label: 'per month' }], T.period);
+      const saveUnits = btn('Save', (b) => write(b, () => App.org('/settings', { method: 'PATCH', body: { salary_currency: currency.value.trim(), salary_period: period.value } }),
+        () => ({ id: 'levels', text: `Salary limits are now shown ${T.currency ? `in ${T.currency} ` : ''}per ${T.period}.`, focus: 'pay-currency' })), null);
+      currency.addEventListener('keydown', onEnter(() => saveUnits.click()));
+
+      const name = el('input', { type: 'text', id: 'new-level', placeholder: `New ${T.level} name`, 'aria-label': `New ${T.level} name`, maxLength: 120 });
+      const add = btn(`Add ${T.a}`, (b) => {
+        const v = name.value.trim();
+        if (v) write(b, () => App.org('/levels', { method: 'POST', body: { name: v } }), { id: 'levels', text: `Added the ${T.level} "${v}" at the bottom of the ladder.`, focus: 'new-level' });
+        else name.focus();
+      }, null);
+      name.addEventListener('keydown', onEnter(() => add.click()));
+
+      const pasted = (r) => ({ id: 'levels', text: `${r.created.length ? 'Added ' + r.created.join(', ') : `No new ${T.levels}`}. The ladder is now ${r.levels.join(' > ')}.` });
+      const line = el('input', { type: 'text', id: 'paste-ladder', placeholder: 'CEO > VP > AVP > Senior manager', maxLength: 4000 });
+      const paste = btn(`Create ${T.levels}`, (b) => {
+        const v = line.value.trim();
+        if (v) write(b, () => App.org('/levels/paste', { method: 'POST', body: { line: v } }), pasted);
+        else line.focus();
+      }, null);
+      line.addEventListener('keydown', onEnter(() => paste.click()));
+
+      // Numbered steps ("Band 8 > Band 7 > … > Band 1") go through the same paste call, top first.
+      const stepName = el('input', { type: 'text', id: 'steps-name', class: 'short', value: T.Level, maxLength: 30, 'aria-label': 'Name of the numbered steps' });
+      const stepCount = el('input', { type: 'number', id: 'steps-count', value: 8, min: 2, max: 30, step: 1, 'aria-label': 'Highest number (2 to 30)' });
+      const senior = App.options(el('select', { id: 'steps-senior', 'aria-label': 'Which end is the most senior' }),
+        [{ value: 'high', label: 'highest number is the most senior' }, { value: 'low', label: '1 is the most senior' }], 'high');
+      const numbered = btn('Create', (b) => write(b, async () => {
+        const stem = stepName.value.trim().replace(/\s+/g, ' '), n = Number(stepCount.value);
+        if (!stem || /[>,→]/.test(stem)) throw new Error('Type the name the steps share, without > or a comma.');
+        if (!Number.isInteger(n) || n < 2 || n > 30) throw new Error('Choose a highest number from 2 to 30.');
+        const numbers = Array.from({ length: n }, (_, i) => (senior.value === 'high' ? n - i : i + 1));
+        return App.org('/levels/paste', { method: 'POST', body: { line: numbers.map((k) => `${stem} ${k}`).join(' > ') } });
+      }, (r) => ({ ...pasted(r), focus: 'steps-name' })), null);
+      numbered.setAttribute('aria-label', 'Create numbered steps');
+      for (const input of [stepName, stepCount]) input.addEventListener('keydown', onEnter(() => numbered.click()));
+
+      return section('levels', T.Levels,
+        el('p', 'muted', `The ladder, top first. A role may only report to a role on a higher ${T.level}.`),
+        el('p', 'hint', `${T.A} is one step of the company's ladder, with its salary limit and default permissions; it is not a job title. Job titles such as Software Developer or Copy Writer are roles: add them under Roles below, each in one department on one ${T.level}, so one ${T.level} can hold different titles in different departments.`),
+        el('div', 'toolbar', el('label', { for: 'level-term' }, 'What does your company call a step of its ladder?'), term, own, saveOwn),
+        state.levels.length ? list : el('p', 'muted', `No ${T.levels} yet.`),
+        el('div', 'toolbar', el('label', { for: 'pay-currency' }, 'Salary limits are in'), currency, period, saveUnits),
+        el('div', 'toolbar', name, add),
+        el('div', 'toolbar', el('label', { for: 'paste-ladder' }, 'Paste a ladder, top first'), line, paste),
+        el('div', 'toolbar', el('label', { for: 'steps-name' }, 'Create numbered steps:'), stepName, stepCount, el('span', 'secondary', 'down to 1,'), senior, numbered));
+    }
+    /** The salary limit of one step: both ends in one PATCH, an empty box clears that end. */
+    function payRow(l) {
+      const box = (id, label, value) => el('input', { type: 'number', id, value: isSet(value) ? value : '', min: 0, step: 'any', inputMode: 'decimal', 'aria-label': label });
+      const low = box('pay-min-' + l.id, `Lowest salary of ${l.name}`, l.salary_min), high = box('pay-max-' + l.id, `Highest salary of ${l.name}`, l.salary_max);
+      const amount = (input) => {
+        const n = Number(input.value);
+        if (input.validity.badInput || !Number.isFinite(n) || n < 0) throw new Error('Type each salary as a number of 0 or more, or leave it empty.');
+        return input.value.trim() === '' ? null : n;
+      };
+      const save = btn('Save', (b) => write(b, async () => App.org('/levels/' + l.id, { method: 'PATCH', body: { salary_min: amount(low), salary_max: amount(high) } }),
+        (r) => ({ id: 'levels', text: hasPay(r.level) ? `Saved the salary limit of "${l.name}": ${payText(r.level)}.` : `Removed the salary limit of "${l.name}".`, focus: 'pay-save-' + l.id })));
+      save.id = 'pay-save-' + l.id;
+      save.setAttribute('aria-label', `Save the salary limit of ${l.name}`);
+      for (const input of [low, high]) input.addEventListener('keydown', onEnter(() => save.click()));
+      return el('div', 'row pay', el('span', null, 'Salary limit: from'), low, el('span', null, 'to'), high, save, el('span', 'muted', payText(l)));
+    }
+
+    // ---- Structure: departments ---------------------------------------------------------------
+    function departmentsSection() {
+      const rows = deptOptions().map(({ value: id }) => {
+        const d = state.deptById.get(id), roles = rolesIn(id);
+        const lead = App.options(el('select', { 'aria-label': `Lead role of ${d.name}` }), [{ value: '', label: 'No lead role' }, ...roles.map((r) => ({ value: r.id, label: r.name }))], d.lead_role_id || '');
+        lead.addEventListener('change', async () => {
+          const ok = await write(lead, () => App.org('/departments/' + id, { method: 'PATCH', body: { lead_role_id: lead.value || null } }));
+          if (!ok) lead.value = d.lead_role_id || '';
+        });
+        return el('tr', null,
+          el('td', null, d.name), el('td', null, trail(d.path)),
+          el('td', null, roles.length ? lead : el('span', 'muted', 'No roles yet')),
+          el('td', 'num', d.member_count),
+          el('td', 'actions',
+            btn('Rename', () => nameDialog({ title: `Rename the department "${d.name}"`, label: 'Department name', value: d.name,
+              save: (name) => App.org('/departments/' + id, { method: 'PATCH', body: { name } }), said: (name) => ({ id: 'departments', text: `Renamed "${d.name}" to "${name}".` }) })),
+            btn('Merge into…', () => mergeDialog(d)),
+            btn('Split…', () => splitDialog(d)),
+            btn('Retire', (b) => { if (confirm(`Retire the department "${d.name}"?`)) write(b, () => App.org('/departments/' + id, { method: 'DELETE' }), { id: 'departments', text: `Retired the department "${d.name}".` }); }, 'small danger')));
+      });
+      const name = el('input', { type: 'text', id: 'new-department', placeholder: 'New department name', 'aria-label': 'New department name', maxLength: 160 });
+      const add = btn('Add a department', (b) => {
+        const v = name.value.trim();
+        if (v) write(b, () => App.org('/departments', { method: 'POST', body: { name: v } }), { id: 'departments', text: `Added the department "${v}".`, focus: 'new-department' });
+        else name.focus();
+      }, null);
+      name.addEventListener('keydown', onEnter(() => add.click()));
+      return section('departments', 'Departments',
+        el('p', 'muted', 'A department sits under the department of the role its lead role reports to; the path is derived from that.'),
+        table(['Name', 'Path', 'Lead role', 'Members', ''], rows, 'No departments yet.'),
+        el('div', 'toolbar', name, add));
+    }
+    function mergeDialog(d) {
+      const into = App.options(el('select'), deptOptions().filter((o) => o.value !== d.id));
+      const body = el('div', null,
+        el('p', 'secondary', `The roles of "${d.name}", and the people in them, move to the department you choose. "${d.name}" is then retired.`),
+        field('Merge into', into));
+      return App.dialog({ title: `Merge "${d.name}" into…`, body, actions: [{ label: 'Merge', danger: true, run: async (close) => {
+        if (!into.value) throw new Error('There is no other department to merge into.');
+        const target = deptName(into.value);
+        if (!confirm(`Merge the department "${d.name}" into "${target}"? "${d.name}" will be retired.`)) return;
+        const r = await App.org(`/departments/${d.id}/merge`, { method: 'POST', body: { into_department_id: into.value } });
+        close(true);
+        await refresh({ id: 'departments', text: `Merged "${d.name}" into "${target}": ${plural(r.roles_moved, 'role')} moved.` });
+      } }] });
+    }
+    function splitDialog(d) {
+      const roles = rolesIn(d.id);
+      const name = el('input', { type: 'text', maxLength: 160 }), lead = el('select');
+      const boxes = roles.map((r) => el('input', { type: 'checkbox', value: r.id }));
+      const moved = () => roles.filter((r, i) => boxes[i].checked);
+      const fillLead = () => App.options(lead, [{ value: '', label: 'No lead role' }, ...moved().map((r) => ({ value: r.id, label: r.name }))]);
+      fillLead();
+      const body = el('div', null,
+        field('New department name', name),
+        field('Roles to move into it', el('div', { class: 'checks', onchange: fillLead },
+          roles.length ? roles.map((r, i) => el('label', null, boxes[i], `${r.name} · ${levelName(r.level_id)}`)) : el('p', 'muted', 'This department has no roles to move.'))),
+        field('Lead role of the new department', lead, 'One of the roles being moved.'));
+      return App.dialog({ title: `Split "${d.name}"`, body, actions: [{ label: 'Split', primary: true, run: async (close) => {
+        const n = name.value.trim();
+        if (!n) throw new Error('Type a name for the new department.');
+        const r = await App.org(`/departments/${d.id}/split`, { method: 'POST', body: { name: n, role_ids: moved().map((x) => x.id), lead_role_id: lead.value || null } });
+        close(true);
+        await refresh({ id: 'departments', text: `Split "${n}" out of "${d.name}": ${plural(r.roles_moved, 'role')} moved.` });
+      } }] });
+    }
+
+    // ---- Structure: roles ---------------------------------------------------------------------
+    function rolesSection() {
+      const s = state.s, ready = s.levels.length > 0 && s.departments.length > 0;
+      const sorted = [...s.roles].sort((a, b) => byName(deptName(a.department_id), deptName(b.department_id)) || rankOf(a) - rankOf(b) || byName(a.name, b.name));
+      const rows = sorted.map((r) => el('tr', null,
+        el('td', null, r.name, isLeadRole(r) ? [' ', el('span', 'badge accent', 'lead role')] : null),
+        el('td', null, deptName(r.department_id)), el('td', null, levelName(r.level_id)),
+        el('td', null, state.roleById.has(r.reports_to_role_id) ? roleName(r.reports_to_role_id) : 'No one'),
+        el('td', null, r.holder_ids.length ? r.holder_ids.map(personName).join(', ') : el('span', 'muted', 'Vacant')),
+        el('td', null, r.acting_person_id ? personName(r.acting_person_id) : '—'),
+        el('td', 'actions',
+          btn('Edit', () => roleDialog(r)),
+          btn('Retire', (b) => { if (confirm(`Retire the role "${r.name}" in ${deptName(r.department_id)}?`)) write(b, () => App.org('/roles/' + r.id, { method: 'DELETE' }), { id: 'roles', text: `Retired the role "${r.name}".` }); }, 'small danger'))));
+      const byTitle = el('button', { class: 'link', type: 'button', onclick: () => { state.rolesView = 'titles'; go('roles'); } }, `Titles by ${T.level}`);
+      return section('roles', 'Roles',
+        el('p', 'muted', `A role is a job title in one department on one ${T.level}. To see the titles of every department side by side, open `, byTitle, ' on the Roles tab.'),
+        table(['Name', 'Department', T.Level, 'Reports to', 'Holders', 'Acting holder', ''], rows, 'No roles yet.'),
+        el('div', 'toolbar', el('button', { type: 'button', disabled: !ready, onclick: () => roleDialog(null) }, 'Add a role'),
+          ready ? null : el('span', 'muted', `Add at least one ${T.level} and one department first.`)));
+    }
+    /** Add a role (`r` null; `preset` may name its department_id and level_id) or edit one. `back` is the id of
+        the control that gets keyboard focus after the save. */
+    function roleDialog(r, preset = {}, back = null) {
+      const s = state.s;
+      const name = el('input', { type: 'text', value: r ? r.name : '', maxLength: 160 });
+      const dep = App.options(el('select'), deptOptions(), r ? r.department_id : preset.department_id);
+      const lvl = App.options(el('select'), state.levels.map((l) => ({ value: l.id, label: hasPay(l) ? `${l.name} · ${payText(l)}` : l.name })),
+        r ? r.level_id : preset.level_id || state.levels[state.levels.length - 1].id);
+      const above = el('select');
+      const fillAbove = (value) => {
+        const rank = (state.levelById.get(lvl.value) || { rank: 0 }).rank;
+        App.options(above, [{ value: '', label: 'No one (top of the chart)' },
+          ...sortRoles(s.roles.filter((x) => rankOf(x) < rank && !(r && x.id === r.id))).map((x) => ({ value: x.id, label: `${roleLabel(x)} · ${levelName(x.level_id)}` }))], value);
+      };
+      fillAbove(r ? r.reports_to_role_id || '' : '');
+      // The closed select cuts a long option short, so the chosen step's salary limit is repeated under it.
+      const limit = el('span');
+      const showLimit = () => { const l = state.levelById.get(lvl.value); limit.textContent = hasPay(l) ? 'Salary limit: ' + payText(l) : ''; };
+      showLimit();
+      lvl.addEventListener('change', () => { fillAbove(); showLimit(); });
+
+      const lead = el('input', { type: 'checkbox' });
+      const leadsNow = () => !!r && (state.deptById.get(dep.value) || {}).lead_role_id === r.id;
+      const syncLead = () => { lead.checked = leadsNow(); lead.disabled = leadsNow(); };
+      syncLead();
+      dep.addEventListener('change', syncLead);
+      const acting = App.options(el('select'), [{ value: '', label: 'No acting holder' }, ...state.active.map((p) => ({ value: p.id, label: p.role_name ? `${p.full_name} · ${p.role_name}` : p.full_name }))], r ? r.acting_person_id || '' : '');
+
+      const body = el('div', null,
+        field('Role (job title)', name, `Departments use different titles on the same ${T.level}: for example Software Developer in Technology and Copy Writer in Marketing.`),
+        el('div', 'fields',
+          field('Department', dep), field(T.Level, lvl, state.levels.some(hasPay) ? limit : null),
+          field('Reports to role', above, `Only roles on a higher ${T.level}.`),
+          field('Acting holder', acting, 'Stands in while the role is vacant.')),
+        el('div', 'checks', el('label', null, lead, 'Lead role of its department')),
+        el('div', 'muted', 'The first role of a department becomes its lead role. To take the lead away, choose another lead role in the Departments table.'));
+      return App.dialog({ title: r ? `Edit the role "${r.name}"` : 'Add a role', body, actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const n = name.value.trim(), makeLead = lead.checked && !leadsNow();
+        if (!n) throw new Error('Type a name for the role.');
+        if (!r) {
+          await App.org('/roles', { method: 'POST', body: { name: n, department_id: dep.value, level_id: lvl.value, reports_to_role_id: above.value || null,
+            acting_person_id: acting.value || null, ...(makeLead ? { make_lead: true } : {}) } });
+        } else {
+          const b = {};
+          if (n !== r.name) b.name = n;
+          if (dep.value !== r.department_id) b.department_id = dep.value;
+          if (lvl.value !== r.level_id) b.level_id = lvl.value;
+          if ((above.value || null) !== (r.reports_to_role_id || null)) b.reports_to_role_id = above.value || null;
+          if ((acting.value || null) !== (r.acting_person_id || null)) b.acting_person_id = acting.value || null;
+          if (makeLead) b.make_lead = true;
+          await App.org('/roles/' + r.id, { method: 'PATCH', body: b });
+        }
+        close(true);
+        await refresh({ id: 'roles', text: r ? `Saved the role "${n}".` : `Added the role "${n}".`, focus: back });
+      } }] });
+    }
+
+    // ---- Structure: permissions ---------------------------------------------------------------
+    /** One cell of the grid. `kind` is 'levels' or 'roles' (also the API path); '' in the select means null. */
+    function permCell(kind, row, key) {
+      const isRole = kind === 'roles', scope = SCOPES[key];
+      const choices = scope ? Object.entries(scope.values) : [['true', 'Yes'], ['false', 'No']];
+      const current = row[key] === null || row[key] === undefined ? '' : String(row[key]);
+      const sel = App.options(el('select', { 'aria-label': `${permLabel(key)}: ${row.name}` }),
+        [{ value: '', label: isRole ? `As ${T.level}` : 'Automatic' }, ...choices.map(([value, label]) => ({ value, label }))], current);
+      sel.addEventListener('change', async () => {
+        const value = sel.value === '' ? null : scope ? sel.value : sel.value === 'true';
+        const ok = await write(sel, () => App.org(`/${kind}/${row.id}`, { method: 'PATCH', body: { [key]: value } }));
+        if (!ok) sel.value = current;
+      });
+      const named = key === 'assign_scope' && (isRole ? row.permissions.assign_scope : row.assign_scope) === 'named';
+      return el('td', null, sel,
+        isRole ? el('span', 'src', `${permText(key, row.permissions[key])} · ${(row.permission_sources[key] === 'level' ? T.level : row.permission_sources[key]) || '—'}`) : null,
+        named ? assignDepartmentsButton(kind, row) : null);
+    }
+    function assignDepartmentsButton(kind, row) {
+      const chosen = new Set(row.assign_departments || (row.permissions && row.permissions.assign_departments) || []);
+      return btn(`Departments… (${chosen.size})`, () => {
+        const boxes = deptOptions().map((d) => [d, el('input', { type: 'checkbox', value: d.value, checked: chosen.has(d.value) })]);
+        const body = el('div', null,
+          el('p', 'secondary', `The departments, besides their own, whose members "${row.name}" may assign to.`),
+          el('div', 'checks', boxes.map(([d, box]) => el('label', null, box, d.label))));
+        const save = (value, text) => async (close) => {
+          await App.org(`/${kind}/${row.id}`, { method: 'PATCH', body: { assign_departments: value() } });
+          close(true);
+          await refresh({ id: 'permissions', text });
+        };
+        App.dialog({ title: `Named departments: ${row.name}`, body, actions: [
+          { label: 'Save', primary: true, run: save(() => boxes.filter(([, box]) => box.checked).map(([d]) => d.value), `Saved the named departments of "${row.name}".`) },
+          ...(kind === 'roles' && row.assign_departments ? [{ label: `Use the ${T.level}'s list`, run: save(() => null, `"${row.name}" uses its ${T.level}'s named departments again.`) }] : []),
+        ] });
+      });
+    }
+    function permissionsSection() {
+      const rows = [];
+      for (const l of state.levels) {
+        rows.push(el('tr', 'level', el('td', null, l.name), PERM_KEYS.map((key) => permCell('levels', l, key))));
+        for (const r of state.s.roles.filter((x) => x.level_id === l.id).sort((a, b) => byName(a.name, b.name))) {
+          rows.push(el('tr', null, el('td', 'sub', r.name, ' ', el('span', 'muted', deptName(r.department_id))), PERM_KEYS.map((key) => permCell('roles', r, key))));
+        }
+      }
+      const grid = table([`${T.Level} / role`, ...PERM_KEYS.map(permLabel)], rows, `Add ${T.levels} first.`);
+      grid.firstChild.classList.add('perm');
+      return section('permissions', 'Permissions',
+        el('p', 'muted', 'Automatic means the role map decides: whoever has roles reporting to them, or leads a department, may assign, reassign and fix shifts in their own department and sees it and everything below; the top of the chart sees and assigns everywhere; editing the chart is never automatic.'),
+        grid);
+    }
+
+    // ---- Structure: import / export, recent changes -------------------------------------------
+    function transferSection() {
+      const note = el('div', 'notice');
+      const exportBtn = btn('Export structure', async (b) => {
+        App.notice(note, '');
+        b.disabled = true;
+        try {
+          const doc = await App.org('/structure/export');
+          const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
+          // target keeps lib.js's embed handler from sending this temporary link to the top frame
+          const a = el('a', { href: url, download: 'structure.json', target: '_self' });
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) { App.notice(note, e.message, true); }
+        b.disabled = false;
+      }, null);
+      const file = el('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Structure file (.json)' });
+      const text = el('textarea', { placeholder: 'Choose a .json file, or paste the JSON here', 'aria-label': 'Structure JSON', rows: 5 });
+      file.addEventListener('change', async () => { if (file.files[0]) text.value = await file.files[0].text(); });
+      const importBtn = btn('Import structure', (b) => {
+        let doc;
+        if (!text.value.trim()) return App.notice(note, 'Choose a .json file or paste the JSON first.', true);
+        try { doc = JSON.parse(text.value); } catch (e) { return App.notice(note, 'That is not valid JSON: ' + e.message, true); }
+        return write(b, () => App.org('/structure/import', { method: 'POST', body: { structure: doc } }),
+          (r) => ({ id: 'transfer', text: 'Imported: ' + Object.entries(r.created).map(([what, n]) => `${n} new ${what === 'levels' ? T.levels : what}`).join(', ') + '.' }));
+      }, null);
+      return section('transfer', 'Import and export',
+        el('p', 'muted', `The structure as one JSON document: what a step of the ladder is called, the ${T.levels} with their salary limits (and the currency and period of those), departments and roles. Importing matches by name, so importing the same document twice changes nothing. For a ladder of numbered bands with different job titles per department, see the example file `,
+          el('code', null, 'plane-app/mock/structure-example-bands.json'), '.'),
+        el('div', 'toolbar', file),
+        text,
+        el('div', 'row-actions', importBtn, exportBtn, note));
+    }
+    function auditSection() {
+      const box = el('div');
+      const draw = (entries) => put(clear(box), table(['When', 'Who', 'Change'], entries.map((a) => el('tr', null,
+        el('td', 'nowrap', App.fmtDateTime(a.at)), el('td', null, a.actor_name || '—'), el('td', null, a.summary))), 'No changes yet.'));
+      if (state.audit) draw(state.audit); else box.append(el('p', 'muted', 'Loading…'));
+      App.org('/audit', { query: { area: 'chart', limit: 20 } }).then((r) => { state.audit = r.entries; if (box.isConnected) draw(r.entries); },
+        (e) => { if (box.isConnected) put(clear(box), el('p', 'notice error', 'Could not load the recent changes: ' + e.message)); });
+      return section('audit', 'Recent changes', box);
+    }
+    function renderStructure(panel) {
+      const s = state.s;
+      put(panel,
+        !s.levels.length && !s.roles.length ? el('p', 'hint', `Start with the ${T.levels}, then departments, then roles, then people.`) : null,
+        levelsSection(), departmentsSection(), rolesSection(), permissionsSection(), transferSection(), auditSection());
+    }
+
+    const RENDER = { chart: renderChart, team: renderTeam, roles: renderRoles, people: renderPeople, structure: renderStructure, profile: renderProfile };
+
+    // ---- start --------------------------------------------------------------------------------
     async function init() {
-      const gate = $('gate');
-      try { me = await api('/api/users/me/'); }
-      catch (e) { gate.innerHTML = (e.status === 401 || e.status === 403) ? '<a href="/">Sign in to Plane</a> to see the org chart.' : 'Could not reach Plane: ' + e.message; return; }
-      try {
-        const ws = await pickWorkspace(); if (!ws) { gate.textContent = 'Your account is not in any workspace yet.'; return; }
-        slug = ws.slug; readHash(); await load();
-      } catch (e) { gate.textContent = 'Could not load the org chart: ' + e.message + (e.status === 502 || /^HTTP 5/.test(e.message) ? ' (is the org-api service running?)' : ''); return; }
-      gate.classList.add('hidden'); $('chart-card').classList.remove('hidden'); $('bottom').classList.remove('hidden');
-      if (!people.has(me.id)) $('chart-card').insertAdjacentElement('afterbegin', el('p', 'muted', 'You are not in the org chart yet; showing it from the top. A workspace admin can add you below.'));
+      const boot = await App.boot({ what: 'the org chart' });
+      if (!boot) return;
+      try { await reload(); }
+      catch (e) { $('gate').textContent = 'Could not load the org chart: ' + e.message; return; }
+      readHash();
+      if (state.s.can_edit && !state.s.levels.length && !state.s.roles.length) state.tab = 'structure';
+      $('gate').classList.add('hidden');
+      $('app').classList.remove('hidden');
+      drawLinked();
+      window.addEventListener('hashchange', () => {
+        if (location.hash === state.ownHash) { state.ownHash = null; return; }     // our own writeHash(), already drawn
+        state.ownHash = null;
+        readHash();
+        drawLinked();
+      });
+      $('tabs').addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = list[(at + step + list.length) % list.length];
+        next.focus();
+        next.click();
+      });
     }
     init();
   </script>

@@ -1,0 +1,511 @@
+"""The org chart endpoints against the real database, without touching its data: every test
+builds a throw-away workspace with its own users inside one transaction and rolls it back.
+
+Handlers are called the way server.py calls them (same Ctx, same route table), so this covers the
+SQL, the permission checks and the JSON shape of each endpoint. Run inside the org-api container:
+
+    docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T org-api \
+        sh -c 'cd /app && python -m unittest discover -s tests -v'
+
+To also load structure files that live outside the container (mock/structure.json and the corporate
+example), pass them in ORG_TEST_STRUCTURES as a JSON list of documents:
+
+    docker compose ... exec -T -e ORG_TEST_STRUCTURES="$(python3 -I -c 'import json,sys; \
+        print(json.dumps([json.load(open(f)) for f in sys.argv[1:]]))' plane-app/mock/structure*.json)" org-api \
+        sh -c 'cd /app && python -m unittest discover -s tests -v'
+"""
+
+import json
+import os
+import unittest
+import uuid
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+import psycopg
+
+import core
+import orgchart  # noqa: F401  (registers the routes)
+import settings  # noqa: F401  (registers the routes)
+from core import ApiError, Ctx, dumps
+
+HR = {"can_edit_chart": True, "visibility_scope": "all"}
+NORTHWIND = {
+    "levels": ["Managing director", "Head", "Team lead", "Officer"],
+    "departments": [
+        {"name": "Executive office", "lead_role": "Managing Director"}, {"name": "Claims", "lead_role": "Head of Claims"},
+        {"name": "Claim handling", "lead_role": "Claims Team Lead"}, {"name": "Surveying", "lead_role": "Chief Surveyor"},
+        {"name": "People", "lead_role": "HR Manager"},
+    ],
+    "roles": [
+        {"name": "Managing Director", "department": "Executive office", "level": "Managing director", "reports_to": None},
+        {"name": "Head of Claims", "department": "Claims", "level": "Head", "reports_to": "Managing Director"},
+        {"name": "HR Manager", "department": "People", "level": "Head", "reports_to": "Managing Director", "permissions": HR},
+        {"name": "Claims Team Lead", "department": "Claim handling", "level": "Team lead", "reports_to": "Head of Claims"},
+        {"name": "Chief Surveyor", "department": "Surveying", "level": "Team lead", "reports_to": "Head of Claims"},
+        {"name": "Claim Handler", "department": "Claim handling", "level": "Officer", "reports_to": "Claims Team Lead"},
+        {"name": "Motor Surveyor", "department": "Surveying", "level": "Officer", "reports_to": "Chief Surveyor"},
+    ],
+    "people": [("Maya", "Managing Director"), ("Carol", "Claims Team Lead"), ("Bob", "Claim Handler"), ("Grace", "Claim Handler"),
+               ("Alice", "Chief Surveyor"), ("Elena", "Motor Surveyor"), ("Priya", "HR Manager")],
+}
+
+USER_DEFAULTS = dict(
+    password="!", avatar="", last_location="", created_location="", is_superuser=False, is_managed=False,
+    is_password_expired=False, is_active=True, is_staff=False, is_email_verified=True, is_password_autoset=False,
+    token="", user_timezone="UTC", last_login_ip="", last_logout_ip="", last_login_medium="email", last_login_uagent="",
+    is_bot=False, is_email_valid=True, is_password_reset_required=False)
+
+try:
+    with core.connect() as _c:
+        _c.execute("SELECT 1 FROM custom_role LIMIT 1")
+    DB_READY = True
+except psycopg.Error:
+    DB_READY = False
+
+
+@unittest.skipUnless(DB_READY, "no database with the role-map tables reachable")
+class OrgChartApi(unittest.TestCase):
+    def setUp(self):
+        self.conn = core.connect()
+        self.tag = uuid.uuid4().hex[:10]
+        self.users = {}
+        self.admin = self.user("Admin")
+        self.ws = self.workspace("one", self.admin)
+        for name, _ in NORTHWIND["people"]:
+            self.join(self.ws, self.user(name))
+        self.join(self.ws, self.user("Parked"))
+        doc = {**NORTHWIND, "people": [{"full_name": n, "email": self.email(n), "role": r} for n, r in NORTHWIND["people"]]}
+        self.created = self.ok("Admin", "POST", "/structure/import", {"structure": doc})["created"]
+        self.doc = doc
+
+    def tearDown(self):
+        self.conn.rollback()
+        self.conn.close()
+
+    # ---- fixtures ------------------------------------------------------------------------
+    def email(self, name):
+        return f"{name.lower()}.{self.tag}@example.invalid"
+
+    def user(self, name):
+        uid = uuid.uuid4()
+        row = {**USER_DEFAULTS, "id": uid, "username": f"{name.lower()}-{self.tag}", "email": self.email(name),
+               "first_name": name, "last_name": "Test", "display_name": name}
+        cols = list(row)
+        self.conn.execute(
+            f"INSERT INTO users ({', '.join(cols)}, date_joined, created_at, updated_at) "
+            f"VALUES ({', '.join(['%s'] * len(cols))}, now(), now(), now())", list(row.values()))
+        self.users[name] = {"id": str(uid), "display_name": name, "first_name": name, "last_name": "Test", "email": row["email"]}
+        return name
+
+    def workspace(self, label, owner):
+        wid = uuid.uuid4()
+        self.conn.execute(
+            """INSERT INTO workspaces (id, name, slug, owner_id, timezone, background_color, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, 'UTC', '#000000', now(), now())""",
+            (wid, f"Test {label} {self.tag}", f"test-{label}-{self.tag}", self.users[owner]["id"]))
+        ws = core.workspace_by_slug(self.conn, f"test-{label}-{self.tag}")
+        self.join(ws, owner, role=20)
+        return ws
+
+    def join(self, ws, name, role=15):
+        self.conn.execute(
+            """INSERT INTO workspace_members (id, role, member_id, workspace_id, view_props, default_props, issue_props, is_active,
+                                              explored_features, getting_started_checklist, tips, created_at, updated_at)
+               VALUES (%s, %s, %s, %s, '{}', '{}', '{}', true, '{}', '{}', '{}', now(), now())""",
+            (uuid.uuid4(), role, self.users[name]["id"], ws["id"]))
+
+    # ---- calling an endpoint the way server.py does ---------------------------------------
+    def call(self, who, method, path, body=None, ws=None, today=None):
+        url = urlsplit(path)
+        full = "/org/api" + url.path
+        query = dict(p.split("=", 1) for p in url.query.split("&") if p)
+        for m, regex, handler, flags in core.ROUTES:
+            match = regex.match(full)
+            if m == method and match:
+                break
+        else:
+            self.fail(f"no route for {method} {path}")
+        ws = ws or self.ws
+        user = self.users[who]
+        member = core.membership(self.conn, ws["id"], user["id"])
+        self.assertIsNotNone(member, f"{who} is not a member of the test workspace")
+        ctx = Ctx(self.conn, user, ws, member["role"], query, body or {}, match.groupdict())
+        if today:
+            ctx._today = today
+        try:
+            with self.conn.transaction():
+                result = handler(ctx)
+        except ApiError as exc:
+            return exc.code, {"error": exc.message, **exc.extra}
+        code, payload = result if isinstance(result, tuple) else (200, result)
+        return code, json.loads(dumps(payload))
+
+    def ok(self, who, method, path, body=None, **kw):
+        code, payload = self.call(who, method, path, body, **kw)
+        self.assertEqual(code, 200, payload)
+        return payload
+
+    def refused(self, code, who, method, path, body=None, **kw):
+        got, payload = self.call(who, method, path, body, **kw)
+        self.assertEqual(got, code, payload)
+        return payload["error"]
+
+    def structure(self, who="Priya", **kw):
+        return self.ok(who, "GET", "/structure", **kw)
+
+    def ids(self, kind, s=None):
+        """{name: id} of the levels, departments or roles; people by full name."""
+        s = s or self.structure()
+        return {row["full_name" if kind == "people" else "name"]: row["id"] for row in s[kind]}
+
+    def uid(self, name):
+        return self.users[name]["id"]
+
+    # ---- import and reads ----------------------------------------------------------------
+    def test_import_is_idempotent(self):
+        self.assertEqual(self.created, {"levels": 4, "departments": 5, "roles": 7, "people": 7})
+        again = self.ok("Admin", "POST", "/structure/import", {"structure": self.doc})
+        self.assertEqual(again["created"], {"levels": 0, "departments": 0, "roles": 0, "people": 0})
+        s = self.structure()
+        self.assertEqual([l["name"] for l in sorted(s["levels"], key=lambda l: l["rank"])], NORTHWIND["levels"])
+        self.assertEqual(len(s["roles"]), 7)
+        self.assertEqual(len(s["people"]), 7)
+
+    def test_chart_keeps_the_legacy_shape_and_derives_managers(self):
+        chart = self.ok("Bob", "GET", "/chart")
+        by_user = {p["user_id"]: p for p in chart["people"]}
+        self.assertEqual(set(by_user), {self.uid(n) for n, _ in NORTHWIND["people"]})
+        bob, carol, maya = by_user[self.uid("Bob")], by_user[self.uid("Carol")], by_user[self.uid("Maya")]
+        self.assertEqual(bob["manager_user_id"], self.uid("Carol"))
+        self.assertEqual(bob["role"], "individual_contributor")
+        self.assertEqual(bob["title"], "Claim Handler")
+        self.assertEqual(bob["department_path"], ["Executive office", "Claims", "Claim handling"])
+        # Head of Claims is vacant: its reports report to the role above
+        self.assertEqual(carol["manager_user_id"], self.uid("Maya"))
+        self.assertEqual(carol["role"], "manager")
+        self.assertIsNone(maya["manager_user_id"])
+        self.assertEqual(maya["role"], "executive")
+        self.assertFalse(chart["can_edit"])
+        self.assertIn(self.uid("Parked"), {m["user_id"] for m in chart["members"]})
+
+    def test_me(self):
+        bob = self.ok("Bob", "GET", "/me")
+        self.assertEqual(bob["person"]["role_name"], "Claim Handler")
+        self.assertEqual(bob["manager"]["full_name"], "Carol")
+        self.assertFalse(bob["can_edit_chart"])
+        self.assertFalse(bob["parked"])
+        self.assertEqual(bob["permissions"]["visibility_scope"], "self")
+        carol = self.ok("Carol", "GET", "/me")
+        self.assertEqual(carol["reports"], 2)
+        self.assertTrue(carol["permissions"]["can_assign"])
+        self.assertEqual(len(carol["leads_department_ids"]), 1)
+        priya = self.ok("Priya", "GET", "/me")
+        self.assertTrue(priya["can_edit_chart"])
+        self.assertIsNone(priya["visible_department_ids"])
+        parked = self.ok("Parked", "GET", "/me")
+        self.assertTrue(parked["parked"])
+        self.assertIsNone(parked["person"])
+        self.assertTrue(self.ok("Admin", "GET", "/me")["can_edit_chart"])
+
+    def test_structure_shows_hr_what_members_do_not_see(self):
+        member, hr = self.structure("Bob"), self.structure("Priya")
+        self.assertNotIn("members", member)
+        self.assertNotIn("parked_logins", member)
+        self.assertEqual({m["name"] for m in hr["parked_logins"]}, {"Admin", "Parked"})
+        vacant = {r["name"] for r in hr["roles"] if r["vacant"]}
+        self.assertEqual(vacant, {"Head of Claims"})
+        claims = next(d for d in hr["departments"] if d["name"] == "Claim handling")
+        self.assertEqual(claims["path"], ["Executive office", "Claims", "Claim handling"])
+        self.assertEqual(claims["member_count"], 3)
+        hr_role = next(r for r in hr["roles"] if r["name"] == "HR Manager")
+        self.assertTrue(hr_role["permissions"]["can_edit_chart"])
+        self.assertEqual(hr_role["permission_sources"]["can_edit_chart"], "role")
+
+    def test_only_editors_change_the_chart(self):
+        for who in ("Bob", "Carol", "Parked"):
+            self.refused(403, who, "POST", "/levels", {"name": "Intern"})
+            self.refused(403, who, "GET", "/audit")
+        self.ok("Priya", "POST", "/levels", {"name": "Intern"})
+        entries = self.ok("Priya", "GET", "/audit?area=chart")["entries"]
+        self.assertEqual(entries[0]["action"], "level_added")
+        self.assertEqual(entries[0]["actor_name"], "Priya")
+
+    # ---- levels --------------------------------------------------------------------------
+    def test_levels(self):
+        levels = self.ids("levels")
+        self.refused(409, "Priya", "POST", "/levels", {"name": "head"})
+        self.refused(400, "Priya", "DELETE", f"/levels/{levels['Officer']}")
+        # a ladder order that puts a role above the role it reports to is refused
+        order = [levels[n] for n in ("Managing director", "Team lead", "Head", "Officer")]
+        self.refused(400, "Priya", "POST", "/levels/reorder", {"order": order})
+        new = self.ok("Priya", "POST", "/levels", {"name": "Deputy head", "position": 3})["level"]
+        self.assertEqual(new["rank"], 3)
+        names = [l["name"] for l in sorted(self.structure()["levels"], key=lambda l: l["rank"])]
+        self.assertEqual(names, ["Managing director", "Head", "Deputy head", "Team lead", "Officer"])
+        self.ok("Priya", "PATCH", f"/levels/{new['id']}", {"name": "Deputy", "can_assign": True, "assign_scope": "any"})
+        self.ok("Priya", "DELETE", f"/levels/{new['id']}")
+        pasted = self.ok("Priya", "POST", "/levels/paste", {"line": "Managing director > Head > Team lead > Officer > Trainee"})
+        self.assertEqual(pasted["created"], ["Trainee"])
+        self.assertEqual(pasted["levels"][-1], "Trainee")
+
+    # ---- roles ---------------------------------------------------------------------------
+    def test_roles(self):
+        s = self.structure()
+        levels, depts, roles = self.ids("levels", s), self.ids("departments", s), self.ids("roles", s)
+        base = {"name": "Senior Handler", "department_id": depts["Claim handling"], "level_id": levels["Team lead"]}
+        # a role may only report to a role on a higher level
+        self.refused(400, "Priya", "POST", "/roles", {**base, "reports_to_role_id": roles["Claim Handler"]})
+        self.refused(400, "Priya", "POST", "/roles", {**base, "reports_to_role_id": roles["Claims Team Lead"]})
+        role = self.ok("Priya", "POST", "/roles", {**base, "reports_to_role_id": roles["Head of Claims"]})["role"]
+        self.refused(409, "Priya", "POST", "/roles", {**base, "reports_to_role_id": roles["Head of Claims"]})
+        # skipping a level is allowed: an Officer role straight under a Head
+        self.ok("Priya", "PATCH", f"/roles/{roles['Motor Surveyor']}", {"reports_to_role_id": roles["Head of Claims"]})
+        # a held role, or one that others report to, cannot be retired
+        self.refused(400, "Priya", "DELETE", f"/roles/{roles['Claim Handler']}")
+        self.refused(400, "Priya", "DELETE", f"/roles/{roles['Head of Claims']}")
+        self.ok("Priya", "DELETE", f"/roles/{role['id']}")
+        self.assertNotIn("Senior Handler", self.ids("roles"))
+
+    def test_acting_holder_fills_a_vacant_role(self):
+        s = self.structure()
+        roles, people = self.ids("roles", s), self.ids("people", s)
+        self.ok("Priya", "PATCH", f"/roles/{roles['Head of Claims']}", {"acting_person_id": people["Alice"]})
+        chart = {p["user_id"]: p for p in self.ok("Bob", "GET", "/chart")["people"]}
+        self.assertEqual(chart[self.uid("Carol")]["manager_user_id"], self.uid("Alice"))
+        self.assertEqual(chart[self.uid("Alice")]["manager_user_id"], self.uid("Maya"))
+
+    # ---- people --------------------------------------------------------------------------
+    def test_add_person_with_review_step(self):
+        s = self.structure()
+        roles = self.ids("roles", s)
+        body = {"full_name": "Hana New", "email": "hana@example.invalid", "role_id": roles["Motor Surveyor"]}
+        preview = self.ok("Priya", "POST", "/people?dry_run=1", body)["preview"]
+        self.assertEqual(preview["role"]["name"], "Motor Surveyor")
+        self.assertEqual(preview["department"]["path"], ["Executive office", "Claims", "Surveying"])
+        self.assertEqual(preview["manager"]["name"], "Alice")
+        self.assertNotIn("Hana New", self.ids("people"))            # the review step saved nothing
+        made = self.ok("Priya", "POST", "/people", body)["person"]
+        self.assertIsNone(made["user_id"])
+        self.refused(409, "Priya", "PATCH", f"/people/{made['id']}", {"user_id": self.uid("Bob")})
+        self.ok("Priya", "PATCH", f"/people/{made['id']}", {"user_id": self.uid("Parked")})
+        self.assertFalse(self.ok("Parked", "GET", "/me")["parked"])
+        detail = self.ok("Priya", "GET", f"/people/{made['id']}")
+        self.assertEqual(detail["manager"]["full_name"], "Alice")
+        self.assertEqual([h["kind"] for h in detail["history"]], ["join"])
+        self.assertNotIn("history", self.ok("Bob", "GET", f"/people/{made['id']}"))
+
+    def test_move_now_later_and_cancel(self):
+        s = self.structure()
+        roles, people = self.ids("roles", s), self.ids("people", s)
+        today = core.date.fromisoformat(s["today"])
+        later = (today + timedelta(days=10)).isoformat()
+        bob = people["Bob"]
+        planned = self.ok("Priya", "PATCH", f"/people/{bob}", {"role_id": roles["Motor Surveyor"], "effective_date": later})
+        self.assertIn("planned for " + later, planned["notes"][0])
+        self.assertEqual(planned["person"]["role_id"], roles["Claim Handler"])
+        self.assertEqual([c["full_name"] for c in self.structure()["pending_changes"]], ["Bob"])
+        self.assertEqual(self.ok("Priya", "POST", f"/people/{bob}/cancel-pending")["cancelled"], 1)
+        self.assertEqual(self.structure()["pending_changes"], [])
+        # planned again, and the day arrives: the next read of the chart applies it
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"role_id": roles["Motor Surveyor"], "effective_date": later})
+        me = self.ok("Bob", "GET", "/me", today=today + timedelta(days=10))
+        self.assertEqual(me["person"]["role_name"], "Motor Surveyor")
+        self.assertEqual(me["manager"]["full_name"], "Alice")
+        # a move today applies at once
+        moved = self.ok("Priya", "PATCH", f"/people/{bob}", {"role_id": roles["Claim Handler"]})
+        self.assertEqual(moved["person"]["role_id"], roles["Claim Handler"])
+        kinds = [h["kind"] for h in self.ok("Priya", "GET", f"/people/{bob}")["history"]]
+        self.assertEqual(kinds.count("move"), 3)
+        # an override that says what the role map says is not a move, and neither is a rename
+        same = self.ok("Priya", "PATCH", f"/people/{bob}", {"reports_to_role_id": roles["Claims Team Lead"], "full_name": "Bob M"})
+        self.assertEqual(same["notes"], ["renamed"])
+        self.conn.execute("UPDATE custom_person SET reports_to_role_id = %s WHERE id = %s", (roles["Claims Team Lead"], bob))
+        self.assertEqual(self.ok("Priya", "PATCH", f"/people/{bob}", {"full_name": "Bob"})["notes"], ["renamed"])
+        # a real override: Bob reports straight to the Head of Claims role
+        over = self.ok("Priya", "PATCH", f"/people/{bob}", {"reports_to_role_id": roles["Head of Claims"]})
+        self.assertEqual(over["person"]["reports_to_role_id"], roles["Head of Claims"])
+        self.assertEqual(self.ok("Bob", "GET", "/me")["manager"]["full_name"], "Maya")
+
+    def test_end_date_takes_a_person_out_of_the_chart(self):
+        s = self.structure()
+        people = self.ids("people", s)
+        today = core.date.fromisoformat(s["today"])
+        self.refused(400, "Priya", "PATCH", f"/people/{people['Carol']}", {"end_date": "1999-01-01"})
+        self.ok("Priya", "PATCH", f"/people/{people['Carol']}", {"end_date": today.isoformat()})
+        chart = {p["user_id"]: p for p in self.ok("Bob", "GET", "/chart")["people"]}
+        self.assertNotIn(self.uid("Carol"), chart)
+        self.assertEqual(chart[self.uid("Bob")]["manager_user_id"], self.uid("Maya"))   # two vacant roles up
+        self.assertTrue(self.ok("Carol", "GET", "/me")["parked"])
+        left = next(p for p in self.structure()["people"] if p["full_name"] == "Carol")
+        self.assertEqual(left["status"], "left")
+        self.assertNotIn("Carol", {p["full_name"] for p in self.structure("Bob")["people"]})
+
+    def test_someone_who_left_can_still_be_edited_after_their_role_is_retired(self):
+        s = self.structure()
+        roles, people = self.ids("roles", s), self.ids("people", s)
+        today = core.date.fromisoformat(s["today"])
+        elena = people["Elena"]
+        self.ok("Priya", "PATCH", f"/people/{elena}", {"end_date": today.isoformat()})
+        self.ok("Priya", "DELETE", f"/roles/{roles['Motor Surveyor']}")
+        self.assertEqual(self.ok("Priya", "PATCH", f"/people/{elena}", {"full_name": "Elena P"})["notes"], ["renamed"])
+        self.assertIn("retired", self.refused(400, "Priya", "PATCH", f"/people/{elena}", {"end_date": None}))
+        back = self.ok("Priya", "PATCH", f"/people/{elena}", {"end_date": None, "role_id": roles["Claim Handler"]})
+        self.assertEqual(back["person"]["role_id"], roles["Claim Handler"])
+        self.assertFalse(self.ok("Elena", "GET", "/me")["parked"])
+
+    def test_new_role_with_an_acting_holder(self):
+        s = self.structure()
+        levels, depts, roles, people = (self.ids(k, s) for k in ("levels", "departments", "roles", "people"))
+        made = self.ok("Priya", "POST", "/roles", {"name": "Deputy Head of Claims", "department_id": depts["Claims"],
+                                                    "level_id": levels["Team lead"], "reports_to_role_id": roles["Head of Claims"],
+                                                    "acting_person_id": people["Alice"]})["role"]
+        self.assertEqual(made["acting_person_id"], people["Alice"])
+
+    # ---- departments ---------------------------------------------------------------------
+    def test_rename_split_and_merge(self):
+        s = self.structure()
+        depts, roles = self.ids("departments", s), self.ids("roles", s)
+        self.refused(409, "Priya", "PATCH", f"/departments/{depts['Surveying']}", {"name": "claims"})
+        self.ok("Priya", "PATCH", f"/departments/{depts['Surveying']}", {"name": "Field surveying"})
+        self.refused(400, "Priya", "DELETE", f"/departments/{depts['Surveying']}")
+        split = self.ok("Priya", "POST", f"/departments/{depts['Claim handling']}/split",
+                        {"name": "Claims desk", "role_ids": [roles["Claim Handler"]], "lead_role_id": roles["Claim Handler"]})
+        self.assertEqual(split["roles_moved"], 1)
+        s = self.structure()
+        desk = next(d for d in s["departments"] if d["name"] == "Claims desk")
+        self.assertEqual(desk["path"], ["Executive office", "Claims", "Claim handling", "Claims desk"])
+        self.assertEqual(desk["member_count"], 2)
+        merged = self.ok("Priya", "POST", f"/departments/{desk['id']}/merge", {"into_department_id": depts["Claim handling"]})
+        self.assertEqual(merged["roles_moved"], 1)
+        s = self.structure()
+        self.assertNotIn("Claims desk", self.ids("departments", s))
+        self.assertEqual(next(d for d in s["departments"] if d["name"] == "Claim handling")["member_count"], 3)
+        row = self.conn.execute("SELECT merged_into_id FROM custom_department WHERE id = %s", (desk["id"],)).fetchone()
+        self.assertEqual(str(row["merged_into_id"]), depts["Claim handling"])
+
+    def test_team_view(self):
+        dept = self.ids("departments")["Claim handling"]
+        team = self.ok("Carol", "GET", f"/team?department={dept}")
+        self.assertTrue(team["detail"])
+        self.assertEqual([m["full_name"] for m in team["members"]], ["Carol", "Bob", "Grace"])
+        self.assertEqual({m["clock"] for m in team["members"]}, {"not_in"})
+        self.assertEqual({m["open_tasks"] for m in team["members"]}, {0})
+        other = self.ok("Elena", "GET", f"/team?department={dept}")     # another department's officer: names only
+        self.assertFalse(other["detail"])
+        self.assertEqual(self.ok("Bob", "GET", "/team")["department"]["name"], "Claim handling")
+
+    # ---- export / import -----------------------------------------------------------------
+    def test_export_loads_into_another_workspace(self):
+        other = self.workspace("two", "Admin")
+        exported = self.ok("Priya", "GET", "/structure/export?people=1")
+        self.assertEqual(len(exported["people"]), 7)
+        self.assertNotIn("people", self.ok("Bob", "GET", "/structure/export?people=1"))
+        result = self.ok("Admin", "POST", "/structure/import", {"structure": exported}, ws=other)
+        self.assertEqual(result["created"], {"levels": 4, "departments": 5, "roles": 7, "people": 7})
+        again = self.ok("Admin", "GET", "/structure/export", ws=other)
+        plain = self.ok("Priya", "GET", "/structure/export")
+        key = lambda d: d["name"]
+        self.assertEqual(again["levels"], plain["levels"])
+        self.assertEqual(sorted(again["departments"], key=key), sorted(plain["departments"], key=key))
+        self.assertEqual(sorted(again["roles"], key=key), sorted(plain["roles"], key=key))
+        # nobody of workspace one is a member of workspace two, so its people are placed without a login
+        people = self.ok("Admin", "GET", "/structure", ws=other)["people"]
+        self.assertEqual({p["user_id"] for p in people}, {None})
+
+    def test_bands_have_their_own_name_and_a_salary_limit(self):
+        # the company calls a step of its ladder a "Band"; the pages get that word
+        self.assertEqual(self.ok("Bob", "GET", "/me")["terms"]["level"], "Level")
+        self.refused(403, "Bob", "PATCH", "/settings", {"level_term": "Band"})
+        self.ok("Priya", "PATCH", "/settings", {"level_term": "Band", "salary_currency": "USD", "salary_period": "month"})
+        terms = self.ok("Bob", "GET", "/me")["terms"]
+        self.assertEqual((terms["level"], terms["levels"], terms["salary_currency"], terms["salary_period"]), ("Band", "Bands", "USD", "month"))
+        self.refused(400, "Priya", "PATCH", "/settings", {"salary_period": "week"})
+        self.refused(400, "Priya", "PATCH", "/settings", {"level_term": ""})
+        # a salary limit per band: HR sets it, a low end above the high end is refused
+        officer = self.ids("levels")["Officer"]
+        self.refused(403, "Bob", "PATCH", f"/levels/{officer}", {"salary_max": 1})
+        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_min": 5000, "salary_max": 4000})
+        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_max": -1})
+        row = self.ok("Priya", "PATCH", f"/levels/{officer}", {"salary_min": 2500, "salary_max": 4200.5})["level"]
+        self.assertEqual((row["salary_min"], row["salary_max"]), (2500.0, 4200.5))
+        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_min": 4300})       # checked against the stored high end
+        made = self.ok("Priya", "POST", "/levels", {"name": "Trainee", "salary_max": 2400})["level"]
+        self.assertEqual((made["salary_min"], made["salary_max"]), (None, 2400.0))
+        # HR sees the limits; everyone else gets the ladder without them
+        mine = {l["name"]: l for l in self.structure("Priya")["levels"]}
+        self.assertEqual(mine["Officer"]["salary_max"], 4200.5)
+        self.assertEqual(self.structure("Priya")["terms"]["level"], "Band")
+        for level in self.structure("Bob")["levels"]:
+            self.assertNotIn("salary_min", level)
+            self.assertNotIn("salary_max", level)
+        self.assertNotIn("salary_max", json.dumps(self.ok("Bob", "GET", "/structure/export")))
+        # an empty value clears a limit
+        row = self.ok("Priya", "PATCH", f"/levels/{officer}", {"salary_min": None})["level"]
+        self.assertEqual((row["salary_min"], row["salary_max"]), (None, 4200.5))
+        # the word, the currency and the limits travel with the exported structure
+        exported = self.ok("Priya", "GET", "/structure/export")
+        self.assertEqual((exported["level_term"], exported["salary_currency"], exported["salary_period"]), ("Band", "USD", "month"))
+        self.assertEqual({l["name"]: l.get("salary_max") for l in exported["levels"]}["Officer"], 4200.5)
+        other = self.workspace("bands", "Admin")
+        self.ok("Admin", "POST", "/structure/import", {"structure": exported}, ws=other)
+        s = self.ok("Admin", "GET", "/structure", ws=other)
+        self.assertEqual(s["terms"]["level"], "Band")
+        self.assertEqual({l["name"]: l["salary_max"] for l in s["levels"]}["Trainee"], 2400.0)
+
+    def test_one_band_holds_different_job_titles_per_department(self):
+        other = self.workspace("titles", "Admin")
+        doc = {"level_term": "Band", "levels": ["Band 3", "Band 2", "Band 1"], "roles": [
+            {"name": "Head of Company", "department": "Office", "level": "Band 3", "reports_to": None},
+            {"name": "Senior Software Developer", "department": "Technology", "level": "Band 2", "reports_to": "Head of Company"},
+            {"name": "Senior Product Manager", "department": "Technology", "level": "Band 2", "reports_to": "Head of Company"},
+            {"name": "Software Developer", "department": "Technology", "level": "Band 1", "reports_to": "Senior Software Developer"},
+            {"name": "Product Manager", "department": "Technology", "level": "Band 1", "reports_to": "Senior Product Manager"},
+            {"name": "Senior Copy Writer", "department": "Marketing", "level": "Band 2", "reports_to": "Head of Company"},
+            {"name": "Copy Writer", "department": "Marketing", "level": "Band 1", "reports_to": "Senior Copy Writer"}]}
+        self.ok("Admin", "POST", "/structure/import", {"structure": doc}, ws=other)
+        s = self.ok("Admin", "GET", "/structure", ws=other)
+        levels, depts = {l["id"]: l["name"] for l in s["levels"]}, {d["id"]: d["name"] for d in s["departments"]}
+        grid = {}
+        for r in s["roles"]:
+            grid.setdefault((levels[r["level_id"]], depts[r["department_id"]]), set()).add(r["name"])
+        self.assertEqual(grid[("Band 1", "Technology")], {"Software Developer", "Product Manager"})
+        self.assertEqual(grid[("Band 2", "Technology")], {"Senior Software Developer", "Senior Product Manager"})
+        self.assertEqual(grid[("Band 1", "Marketing")], {"Copy Writer"})
+        self.assertEqual(grid[("Band 2", "Marketing")], {"Senior Copy Writer"})
+        # the same title may exist in two departments, on different bands
+        tech, band2 = next(i for i, n in depts.items() if n == "Technology"), next(i for i, n in levels.items() if n == "Band 2")
+        head = next(r["id"] for r in s["roles"] if r["name"] == "Head of Company")
+        self.ok("Admin", "POST", "/roles", {"name": "Copy Writer", "department_id": tech, "level_id": band2, "reports_to_role_id": head}, ws=other)
+
+    def test_a_broken_document_changes_nothing(self):
+        other = self.workspace("three", "Admin")
+        bad = {"levels": ["Top", "Bottom"], "roles": [
+            {"name": "Boss", "department": "Office", "level": "Bottom", "reports_to": None},
+            {"name": "Worker", "department": "Office", "level": "Top", "reports_to": "Boss"}]}
+        self.refused(400, "Admin", "POST", "/structure/import", {"structure": bad}, ws=other)
+        s = self.ok("Admin", "GET", "/structure", ws=other)
+        self.assertEqual((s["levels"], s["departments"], s["roles"]), ([], [], []))
+
+    def test_structure_files(self):
+        docs = json.loads(os.environ.get("ORG_TEST_STRUCTURES") or "[]")
+        if not docs:
+            self.skipTest("ORG_TEST_STRUCTURES not set")
+        for n, doc in enumerate(docs):
+            ws = self.workspace(f"file{n}", "Admin")
+            # the seed replaces "person" keys by real people; here a name is enough
+            doc = {**doc, "people": [{"full_name": p.get("full_name") or p["person"].title(), "role": p["role"]}
+                                     for p in doc.get("people") or []]}
+            created = self.ok("Admin", "POST", "/structure/import", {"structure": doc}, ws=ws)["created"]
+            self.assertEqual(created["levels"], len(doc["levels"]))
+            self.assertEqual(created["roles"], len(doc["roles"]))
+            self.assertEqual(created["people"], len(doc["people"]))
+            s = self.ok("Admin", "GET", "/structure", ws=ws)
+            self.assertTrue(all(d["lead_role_id"] for d in s["departments"]), "every department has a lead role")
+            self.assertEqual(sum(1 for r in s["roles"] if r["reports_to_role_id"] is None), 1, "one role at the top")
+            again = self.ok("Admin", "POST", "/structure/import", {"structure": doc}, ws=ws)["created"]
+            self.assertEqual(set(again.values()), {0})
+
+
+if __name__ == "__main__":
+    unittest.main()

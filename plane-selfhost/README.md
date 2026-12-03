@@ -1,11 +1,15 @@
-# Plane Community Edition, self-hosted, plus a mock claims company: org chart, clock in/out, leave, approvals and OKRs
+# Plane Community Edition, self-hosted, plus a mock claims company: home, tasks and tickets, org chart, clock in/out, leave, approvals and OKRs
 
 This folder is a stock Plane CE v1.5.0 install made with Plane's own `setup.sh`,
 with a handful of extra pages ("apps") served by Plane's proxy and reachable
 from a Google-style **9-dot app launcher** in Plane's top bar. Nothing in Plane's
-images is modified, and **every piece of data the pages show lives in Plane
-itself**: the pages are static HTML that read and write through Plane's own API
-with your Plane session.
+images is modified, and **every piece of data the pages show lives in Plane's
+own database**: work items in Plane projects, plus a few `custom_*` tables next
+to Plane's. The pages are static HTML. The newer ones (home, tasks, org chart,
+clock, admin) go through a small service, `org-api`, that checks the business
+rules and the caller's permissions and then writes to Plane's API as that
+person; the older ones (leave, approvals, OKRs) call Plane's API directly with
+your Plane session.
 
 The mock company is a motor-claims operation: claim handlers run each claim,
 surveyors visit twice (first to assess the damage and estimate the repair, then
@@ -16,15 +20,18 @@ quotes, and the Head of Claims (your account) awards the best bid.
 |---|---|
 | http://localhost | Plane itself |
 | http://localhost/northwind-claims | The **Northwind Claims** workspace (mock company; the slug changes with `--workspace-slug`) |
-| http://localhost/clock | **Clock in / out** page for the signed-in Plane user |
+| http://localhost/home | **Home**: my open tickets by status, due today, overdue, tickets I created that wait on others, my clock with one-click in / out, pinned filters and my notifications; a team lead also sees the team queue and who is in, HR also sees chart changes pending. Also shown on Plane's own workspace home (`#plane-home` shows Plane's) |
+| http://localhost/tasks | **Tasks and tickets**: my work, the team queue, created by me, waiting on others, records (claims) with their chain of tasks; list, board, calendar and team board; saved filters, bulk reassign, duplicates, mentions, attachments |
+| http://localhost/clock | **Clock in / out**: my clock and shifts; for managers who is in, fixing a shift left open, hours per person and team per week, and long gaps |
+| http://localhost/admin | **Admin** (workspace admins and HR): set up tasks, task types and chains, intake templates (also for another system), settings, the scheduled rules, and the audit log |
 | http://localhost/blank | **Attendance analytics**: who hasn't clocked in or out for over a year, as a chart and a table |
 | http://localhost/leave | **Leave and absence**: request time off, approve your reports' requests, balances per leave type, and a two-week "who is out" calendar |
 | http://localhost/approvals | **Approvals**: repair awards, supplementary estimates, payouts and spend that travel up the reporting line; approve or reject what is waiting on you |
 | http://localhost/okrs | **OKRs**: objectives and key results per period, check-ins, scores and the company → department → individual alignment tree |
 | http://localhost/docs | **Technical documentation**: every feature, the project and runtime structure, the data model and the database, as a paginated reader with PDF exports under `/docs/pdf/`. Must be updated with every change to the project (see below) |
-| http://localhost/org | **Org chart**: a visual chart centred on you (view up to managers, down to reports), from a custom table in Plane's database; workspace admins edit it here. The **Org chart** item in Plane's own sidebar, between Home and Drafts, opens the same chart inside Plane |
+| http://localhost/org | **Org chart**: the company's role map. A chart centred on you (up to your managers, down to your reports), a team view, a roles view and your own profile; HR and workspace admins set up the levels, departments, roles and people on its Structure and People tabs. The **Org chart** item in Plane's own sidebar, between Home and Drafts, opens the same chart inside Plane |
 | the 9-dot button in Plane's top bar | **Apps launcher**: opens any of the pages above inside Plane's page area, with Plane's sidebar and top bar left in place (⌘-click a tile for the full page) |
-| http://localhost/org/api/… | JSON API behind the org chart page (see `plane-app/org/server.py`) |
+| http://localhost/org/api/… | JSON API of the `org-api` service: the role map, who reports to whom, permissions (see `plane-app/org/orgchart.py`) |
 
 ## Run / stop
 
@@ -40,10 +47,6 @@ quotes, and the Head of Claims (your account) awards the best bid.
 Plane CE has no org chart or time tracking, so the seed uses what Plane does have:
 
 * **Workspace** `Northwind Claims` is the company.
-* **Project** `Departments` (identifier `DEPT`) is the org chart. **Each work
-  item is a department.** A sub-department is a *sub-work-item* (its `parent`
-  is the department above it), to any depth. **The people in a department are
-  the work item's assignees.**
 * **Project** `Attendance` (identifier `ATT`) holds the clock history. **Each
   work item is one shift**, assigned to the person. Clocking in creates it in
   the *In Progress* state, so its creation time is the clock in. Clocking out
@@ -51,18 +54,54 @@ Plane CE has no org chart or time tracking, so the seed uses what Plane does hav
   start date and due date carry the same dates, and the description repeats the
   times, so the shift reads naturally inside Plane too.
 
-* **The reporting hierarchy is a custom table, `custom_org_chart`, in Plane's
-  own PostgreSQL database** (not a Plane project). One row per person: the
-  Plane user, who they report to, their role (*executive*, *manager*,
-  *individual_contributor*) and an optional job title. An executive has no
-  manager; any number of manager levels can sit between it and an individual
-  contributor. Plane's REST API cannot read a custom table, so a small service,
-  `org-api` (`plane-app/org/server.py`, Plane's backend image, psycopg), serves
-  it at `/org/api/`: it checks the caller's Plane session with Plane's own
-  `/api/users/me/` and allows edits only to workspace admins (role 20 in
-  `workspace_members`). `plane-app/org/schema.sql` is the table definition, run
-  on every service start; `import_from_project.sql` was the one-off copy from
-  the earlier "Org Chart" project, which is no longer used.
+* **Project** `Tasks` (identifier `TSK`) holds tasks and tickets. **Each work
+  item is one task**: its single assignee is the owner (none = waiting in the
+  team queue), its due date is the deadline, its label is the task type, its
+  parent is the record it belongs to (a claim, a case). Six states: Backlog,
+  To do, In progress, Blocked (a second state in Plane's "started" group),
+  Done, Cancelled. The type, team, chain links, moved marker and escalation of
+  each task are kept by org-api in `custom_task`; task types and intake
+  templates in `custom_task_type` and `custom_intake_template`. See "Tasks,
+  tickets and the rules" below.
+
+* **The org chart is a role map in custom tables in Plane's own PostgreSQL
+  database** (not a Plane project), and it is the company's own: nothing about
+  it is fixed in code.
+  * **Levels** (`custom_level`) are the company's ladder, top to bottom, with
+    any names and any length: Managing director → Head → Team lead → Officer
+    here; CEO → VP → AVP → Senior manager → Analyst in the second example file.
+  * **Departments** (`custom_department`) each have one lead role.
+  * **Roles** (`custom_role`) have a name, a department, a level and the one
+    role they report to. A role may only report to a role on a higher level;
+    skipping levels is allowed.
+  * **People** (`custom_person`) hold one role, have a start date and, when
+    they leave, an end date, and are linked to a Plane login (or not yet).
+  * **Who reports to whom is derived, never stored**: a person's manager is
+    whoever holds the role their role reports to. A vacant role resolves to its
+    acting holder, then to the role above. A department's parent is the
+    department of the role its lead role reports to.
+  * **Permissions** (create tickets, assign, reassign, edit the chart, fix
+    shifts, assignment scope, visibility scope) are set once per level, can be
+    overridden on a single role, and are otherwise automatic: whoever leads
+    others may assign in their own department and sees it and everything below.
+    "HR" is simply a level or role that may edit the chart. Workspace admins
+    (role 20 in `workspace_members`) can always do everything.
+
+  Plane's REST API cannot read custom tables, so a small service, `org-api`
+  (`plane-app/org/`, Plane's backend image, psycopg), serves them at
+  `/org/api/`: it checks the caller's Plane session with Plane's own
+  `/api/users/me/`. `plane-app/org/schema.sql` holds the table definitions, run
+  on every service start. Every change to the chart is written to an audit
+  table (`custom_audit`) with the values before and after. The whole structure
+  can be exported and imported as one JSON file
+  (`GET /org/api/structure/export`, `POST /org/api/structure/import`, or the
+  Structure tab of `/org`), so another company starts from a file:
+  `plane-app/mock/structure.json` is Northwind's, and
+  `plane-app/mock/structure-example-corporate.json` is a differently shaped one.
+  The earlier person-reports-to-person table, `custom_org_chart`, is no longer
+  read; `plane-app/org/migrate_legacy.sql` copies a hand-edited one into the
+  role map once. The older pages (leave, approvals, OKRs) still call
+  `GET /org/api/chart`, which answers in the shape it always had.
 * **Project** `Approvals` (identifier `APR`) holds approval requests. **Each
   work item is a request**: its label is the type, its assignee is the person
   whose approval it is waiting for, every decision is a comment, and its state
@@ -96,10 +135,42 @@ Plane CE has no org chart or time tracking, so the seed uses what Plane does hav
 
 Open any of these projects in Plane and you are looking at the same data the
 custom pages show. Group the Attendance list by assignee for a per-person
-timesheet; expand sub-work-items in Departments for the tree; open a request to
-read its approval trail as comments. The org chart is the one thing Plane's UI
-does not show itself: the **Org chart** app opens `/org`, where you
-can also edit it as an admin, or query `custom_org_chart` directly.
+timesheet; open a request to read its approval trail as comments. The org
+chart is the one thing Plane's UI does not show itself: the **Org chart** app
+opens `/org`, where HR and workspace admins also edit it, or query the
+`custom_level`, `custom_department`, `custom_role` and `custom_person` tables
+directly.
+
+### Tasks, tickets and the rules
+
+org-api (`plane-app/org/`) checks every task rule before anything reaches
+Plane: one owner; nobody on approved leave today; a confirmation above the
+open-task limit; a reason for a changed deadline; the team follows an owner
+from another department; a ticket for someone the creator may not assign to
+drops on that person's team queue instead. A person's write goes to Plane's
+session API as that person, so Plane's history shows who did it. What nobody
+clicked (the next task of a chain, recurring tickets, escalation, a leaver's
+tasks back to the queue, intake from another system) is done by a **system
+user**, a Plane bot with an API key, created once per workspace by
+`plane-app/org/setup-system.sh <slug>` (the seed runs it); Plane's history
+shows those changes as "System".
+
+A scheduler thread inside org-api (`plane-app/org/rules.py`) reads Plane's
+activity log every 15 seconds, so changes made in Plane's own screens get the
+same treatment: next task in the chain, start date on In progress, one owner,
+the team, the parent record following its tasks, and the in-app notifications
+(assigned, reassigned, mentioned, my ticket done). Every five minutes, or at
+once from the Admin page, it also sends due-tomorrow and overdue notices,
+escalates overdue tickets (team lead, then the role above), archives closed
+tickets after a set number of days, creates weekly and monthly recurring
+tickets, flags shifts left open and reminds people to clock in or out. It
+only runs for workspaces that have the Tasks project and the system user.
+
+Limits and thresholds (open-task limit, flag hours, fix window, escalation
+and archive days, usual clock-in and late clock-out times, the company's word
+for a ladder step, the salary currency and period) are per-workspace settings
+on the Admin page (`custom_setting`). Notifications are in-app; each person
+can choose email or both, which is stored but **no email is sent yet**.
 
 ### The app launcher and the sidebar item
 
@@ -165,9 +236,10 @@ will not add work items to a cycle whose end date has passed.
 
 ## Mock data
 
-`plane-app/mock/seed.py` creates everything above: twelve mock accounts, the
-workspace, all six projects, the departments with sub-departments, people
-assigned to them, the reporting lines below, eight sample approval requests in
+`plane-app/mock/seed.py` creates everything above: thirteen mock accounts, the
+workspace, the four projects, the role map from `plane-app/mock/structure.json`
+(four levels, eight departments, fourteen roles and who holds which), which
+gives the reporting lines below, eight sample approval requests in
 different states, eleven leave requests (some covering today), three OKR periods
 (this year, this quarter, this month) with objectives, key results and
 check-ins, and a year-plus of shifts designed so some people are flagged:
@@ -187,10 +259,16 @@ check-ins, and a year-plus of shifts designed so some people are flagged:
 | Ines Moreau | Finance & Payouts Manager | Finance & payouts | active |
 | Kwame Mensah | Payments Officer | Finance & payouts | last shift ~14 months ago → **flagged** |
 | Nia Thompson | Customer Care Lead | Customer care | active |
+| Priya Nair | HR Manager (may edit the org chart) | People | active |
+
+Every department sits under Executive office in the chart, because each lead
+role reports, directly or through the Head of Claims, to the Managing Director.
+Two roles are vacant on purpose: Customer Care Agent and HR Officer.
 
 Reporting lines: Maya (Executive) → *you* (Head of Claims) → Carol → Bob and
 Grace; *you* → Alice → Elena and Henry; *you* → David → Farid; Maya → Ines →
-Kwame; Maya → Nia. Without `--invite`, Carol, Alice and David report to Maya.
+Kwame; Maya → Nia; Maya → Priya. Without `--invite` the Head of Claims role is
+vacant, so Carol, Alice and David report to the role above it: Maya.
 
 Approvals: a repair award (Farid, approved by David, now waiting on you), a
 supplementary estimate (Elena, approved by Alice, waiting on you), a total-loss
@@ -211,6 +289,14 @@ To seed the same thing under a real company name, pass `--workspace-name "Acme
 Claims" --workspace-slug acme-claims`; the pages find the workspace by its
 projects, not its name.
 
+Tasks: the Tasks project, the system user, eight task types (the claim chain
+Register claim → First survey → Authorise repair → Settle payout → Close claim
+with the customer, plus Customer callback, a monthly Workshop audit and Payroll
+query), the intake template "New motor claim", three claims at different
+points of their chain, nine tickets between people and teams (one overdue, one
+blocked, some waiting in a queue), four saved filters, and one run of the
+scheduled rules.
+
 Mock shifts carry the label `mock-data`. Plane's API refuses past timestamps,
 so the seed creates them through Plane's ORM (`manage.py shell` in the api
 container) and back-dates `created_at` / `completed_at` there. Shifts made from
@@ -230,6 +316,8 @@ python3 -I plane-app/mock/seed.py --invite you@example.com
   every project (role 20 admin, 15 member, 5 guest), and places it in the org
   chart as Head of Claims under Maya, with Carol, Alice and David reporting to it.
 * `--workspace-name` / `--workspace-slug` choose the company name and URL slug.
+* `--structure FILE` loads another role map instead of `mock/structure.json`
+  (same format as the export on the Structure tab of `/org`).
 * `--shifts-only` regenerates just the mock shifts, relative to today, replacing
   the previous `mock-data` ones and leaving real shifts alone.
 * OKR periods are computed from today, so a re-run in a new quarter creates the
@@ -241,36 +329,96 @@ python3 -I plane-app/mock/seed.py --invite you@example.com
 
 ```
 plane-app/
-  Caddyfile            proxy config: stock Caddyfile + the /clock, /blank, /leave, /approvals, /okrs, /org, /org/api, /docs, /docs/pdf and /apps/launcher.js routes
+  Caddyfile            proxy config: stock Caddyfile + the /home, /tasks, /admin, /clock, /blank, /leave, /approvals, /okrs, /org, /org/api, /docs, /docs/pdf, /apps/launcher.js, /apps/lib.js and /apps/lib.css routes
   docker-compose.yaml  stock compose file + two proxy mounts, the web index.html mount, and the org-api service
   plane.env.example    plane.env with the generated secrets replaced by placeholders (committed; plane.env itself is not)
   make-env.sh          writes plane.env from plane.env.example with fresh secrets (run once on a new machine)
+  static/home.html     home page (my work, my clock, notifications; team and HR sections)
+  static/tasks.html    tasks and tickets page
+  static/admin.html    admin page (set up, task types, intake templates, settings, audit log)
   static/clock.html    clock in / out page
   static/blank.html    attendance analytics page
   static/leave.html    leave and absence page
   static/approvals.html approvals page
   static/okrs.html     OKRs page
-  static/org.html      org chart page (visual chart centred on you; edit as workspace admin)
+  static/org.html      org chart page (my chart, team, roles, people, structure, my profile)
+  static/lib.js        shared helper of the pages that talk to org-api (sign-in, workspace, fetch, dialogs, dates)
+  static/lib.css       their shared styles
   static/apps.js       the script that adds the 9-dot app launcher and the Org chart item to Plane
   static/docs.html     technical documentation module (served at /docs; see "Technical documentation" below)
   static/docs/         PDF exports of it (served at /docs/pdf/) and export-pdf.sh, which regenerates them
   web/index.html       Plane's index.html plus that script tag (mounted into the web container)
   web/update-index.sh  regenerates web/index.html from the current frontend image
-  org/server.py        org-api service serving the custom_org_chart table
-  org/schema.sql       the table definition (idempotent)
-  org/import_from_project.sql  one-off import from the old Org Chart project
+  org/server.py        org-api service: HTTP, sign-in check, one transaction per request
+  org/core.py          its route table, request context and lookups on Plane's tables
+  org/orgchart.py      the org chart endpoints (/org/api/…)
+  org/rolemap.py       the role-map rules: reporting lines, permissions, checks (no database)
+  org/avail.py         clocked in / on leave / open tasks per person
+  org/audit.py         the audit trail
+  org/settings.py      per-workspace settings (limits, thresholds, the company's words)
+  org/tasks.py         tasks: lists, detail, create, assign, take, release, comments, task types, intake templates
+  org/taskrules.py     task rules without a database: statuses, working days, escalation steps, recurrence, chain order
+  org/tickets.py       bulk reassign, duplicate links, saved filters, search
+  org/clock.py         clock in / out, who is in, fixing a shift, hours, long gaps
+  org/notify.py        the in-app inbox and each person's notification choices
+  org/home.py          the home page's one read, and the audit log viewer
+  org/rules.py         the scheduler thread (activity tail every 15 s, slower rules every 5 min)
+  org/plane.py         calls to Plane: as the signed-in person, or as the system user
+  org/bootstrap_system.py, org/setup-system.sh  create the system user and its API key in a workspace
+  org/schema.sql       the custom tables (idempotent, run on every start)
+  org/migrate_legacy.sql  one-off copy of the old custom_org_chart table into the role map
+  org/import_from_project.sql  one-off import from the old Org Chart project (historical)
+  org/tests/           unit tests of the rules and tests of every endpoint against the database
+  mock/structure.json  the mock company's role map, loaded by seed.py
+  mock/structure-example-corporate.json  a second, differently shaped company (CEO > VP > AVP > Senior manager > Analyst)
+  mock/structure-example-bands.json      a third: Band 8 … Band 1 with salary limits, different job titles per department on one band
   mock/seed.py         mock data generator
+  mock/scenarios.py    end-to-end checks that sign in as the mock people and drive every flow
   mock/mock-users.json mock account credentials (written by seed.py)
   mock/seed-shifts.json the last generated shift list (written by seed.py)
 ```
 
 Pages under `static/` are served straight from disk: edit and reload. A change
-to `Caddyfile` needs the proxy recreated, and a change to `org/server.py` needs
-`org-api` recreated (add it to the command below):
+to `Caddyfile` needs the proxy recreated, and a change to any file under `org/`
+needs `org-api` recreated (add it to the command below):
 
 ```bash
 docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d --no-deps --force-recreate proxy
 ```
+
+### Tests of the org-api service
+
+```bash
+docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T org-api sh -c 'cd /app && python -m unittest discover -s tests'
+```
+
+`tests/test_rolemap.py` and `tests/test_taskrules.py` check the rules without a
+database. `tests/test_orgchart_db.py` calls the org chart endpoints against the
+real database: each test builds a throw-away workspace with its own users inside
+one transaction and rolls it back, so no data is left behind. To run the
+database tests on other structures too, pass them as a JSON list:
+
+```bash
+docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T -e ORG_TEST_STRUCTURES="$(python3 -I -c 'import json,sys; print(json.dumps([json.load(open(f)) for f in sys.argv[1:]]))' plane-app/mock/structure.json plane-app/mock/structure-example-corporate.json plane-app/mock/structure-example-bands.json)" org-api sh -c 'cd /app && python -m unittest discover -s tests'
+```
+
+### End-to-end scenarios
+
+After the seed, `plane-app/mock/scenarios.py` signs in as the mock people and
+drives each flow through the proxy the way the pages do, checking what comes
+back (about 200 checks; a few minutes, because it waits for the scheduler):
+
+```bash
+python3 -I plane-app/mock/scenarios.py
+python3 -I plane-app/mock/scenarios.py --only chart,tickets --quick
+```
+
+Groups: `chart` (who may edit, the role-map rules, and the same rules on the
+two example companies imported into the workspaces `/scenario-corporate` and
+`/scenario-bands`, created on the first run), `tasks`, `tickets`, `clock`.
+`--keep` leaves the work items it created. A run leaves audit rows, a new key
+on the intake template "New motor claim" and notifications behind; the
+script's docstring lists everything.
 
 ## Technical documentation
 
@@ -326,7 +474,7 @@ with a fresh download. Afterwards, re-add the two `proxy` volume lines
 the `org-api` service; a previous copy is kept in `plane-app/archive/`. Then run
 `plane-app/web/update-index.sh` so the mounted `index.html` matches the new
 frontend image. The
-`custom_org_chart` table lives in the Postgres volume, so it survives upgrades;
-Plane's migrations never touch it. `Caddyfile` is a copy of the
+custom tables (`custom_*`) live in the Postgres volume, so they survive upgrades;
+Plane's migrations never touch them. `Caddyfile` is a copy of the
 proxy image's own file plus the custom routes, so after a Plane upgrade compare
 it with the new image's `/etc/caddy/Caddyfile`.

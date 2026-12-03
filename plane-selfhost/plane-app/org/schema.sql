@@ -1,6 +1,10 @@
--- Custom table, not part of Plane: the reporting hierarchy per workspace.
--- Read and written by plane-app/org/server.py (the org-api service) for http://localhost/org.
--- Idempotent: safe to run on every start.
+-- Custom tables, not part of Plane. They live in Plane's own PostgreSQL database and are read and
+-- written only by plane-app/org/ (the org-api service), reached through the proxy at /org/api/.
+-- Idempotent: safe to run on every start. Every table is scoped to a workspace (= one company).
+
+-- --------------------------------------------------------------------------------------------
+-- Legacy: person-reports-to-person. Superseded by the role map below; kept so that an instance
+-- that already has rows can be migrated once with migrate_legacy.sql. Nothing reads it any more.
 CREATE TABLE IF NOT EXISTS custom_org_chart (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id    uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -14,4 +18,316 @@ CREATE TABLE IF NOT EXISTS custom_org_chart (
     CONSTRAINT custom_org_chart_not_self CHECK (manager_user_id IS DISTINCT FROM user_id)
 );
 CREATE INDEX IF NOT EXISTS custom_org_chart_manager_idx ON custom_org_chart (workspace_id, manager_user_id);
-COMMENT ON TABLE custom_org_chart IS 'Custom (not Plane): who reports to whom, per workspace. Served by the org-api sidecar at /org/api/.';
+COMMENT ON TABLE custom_org_chart IS 'Custom (not Plane), legacy: superseded by custom_level / custom_department / custom_role / custom_person.';
+
+-- --------------------------------------------------------------------------------------------
+-- The role map. A company defines its own ladder of levels, its departments, and its roles; a
+-- role reports to exactly one other role on a higher level. People hold roles. Nothing in the
+-- code refers to a level, department or role by name.
+
+-- A level is one rung of the company's ladder (CEO, VP, AVP, ... or anything else). rank 1 is the
+-- top. Permissions and scopes are set here once per level; a role may override them. NULL means
+-- "automatic": the value the role map itself implies (rolemap.py, auto_permissions).
+CREATE TABLE IF NOT EXISTS custom_level (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id       uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name               text NOT NULL,
+    rank               integer NOT NULL,
+    can_create_tickets boolean,
+    can_assign         boolean,
+    can_reassign       boolean,
+    can_edit_chart     boolean,
+    can_fix_shifts     boolean,
+    assign_scope       text CHECK (assign_scope IN ('own', 'named', 'any')),
+    assign_departments uuid[],
+    visibility_scope   text CHECK (visibility_scope IN ('self', 'own', 'below', 'all')),
+    retired_at         timestamptz,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_level_name_unique ON custom_level (workspace_id, lower(name)) WHERE retired_at IS NULL;
+CREATE INDEX IF NOT EXISTS custom_level_rank_idx ON custom_level (workspace_id, rank);
+-- The pay band of a level: the lowest and highest salary of the roles on it (either may be empty).
+-- Currency and period (per year / per month) are workspace settings; only chart editors see these.
+ALTER TABLE custom_level ADD COLUMN IF NOT EXISTS salary_min numeric(14, 2) CHECK (salary_min >= 0);
+ALTER TABLE custom_level ADD COLUMN IF NOT EXISTS salary_max numeric(14, 2) CHECK (salary_max >= 0);
+COMMENT ON TABLE custom_level IS 'Custom (not Plane): the company''s ladder of levels, top (rank 1) to bottom, with the default permissions of each level.';
+
+-- A department is a named unit with one lead role. Which department sits above it is not stored:
+-- it follows from the role its lead role reports to.
+CREATE TABLE IF NOT EXISTS custom_department (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id   uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name           text NOT NULL,
+    lead_role_id   uuid,
+    merged_into_id uuid REFERENCES custom_department (id) ON DELETE SET NULL,
+    retired_at     timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_department_name_unique ON custom_department (workspace_id, lower(name)) WHERE retired_at IS NULL;
+COMMENT ON TABLE custom_department IS 'Custom (not Plane): a department and its lead role. The parent department is derived from the role map.';
+
+-- A role is a job title in one department, on one level, reporting to one other role. The
+-- permission columns are overrides: NULL means "as the level says" (and, if the level says
+-- nothing either, automatic).
+CREATE TABLE IF NOT EXISTS custom_role (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id       uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    department_id      uuid NOT NULL REFERENCES custom_department (id) ON DELETE RESTRICT,
+    level_id           uuid NOT NULL REFERENCES custom_level (id) ON DELETE RESTRICT,
+    name               text NOT NULL,
+    reports_to_role_id uuid REFERENCES custom_role (id) ON DELETE RESTRICT,
+    acting_person_id   uuid,
+    can_create_tickets boolean,
+    can_assign         boolean,
+    can_reassign       boolean,
+    can_edit_chart     boolean,
+    can_fix_shifts     boolean,
+    assign_scope       text CHECK (assign_scope IN ('own', 'named', 'any')),
+    assign_departments uuid[],
+    visibility_scope   text CHECK (visibility_scope IN ('self', 'own', 'below', 'all')),
+    retired_at         timestamptz,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT custom_role_not_self CHECK (reports_to_role_id IS DISTINCT FROM id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_role_name_unique ON custom_role (department_id, lower(name)) WHERE retired_at IS NULL;
+CREATE INDEX IF NOT EXISTS custom_role_reports_idx ON custom_role (workspace_id, reports_to_role_id);
+COMMENT ON TABLE custom_role IS 'Custom (not Plane): the role map. Each role reports to one role on a higher level; permission columns override the level.';
+
+-- A person is an employee who holds one role. user_id is their Plane login, empty until HR links
+-- it. reports_to_role_id is an override and is normally NULL (the role map decides). A person is
+-- in the chart from start_date until the day before end_date.
+CREATE TABLE IF NOT EXISTS custom_person (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id       uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id            uuid REFERENCES users (id) ON DELETE SET NULL,
+    full_name          text NOT NULL,
+    email              text,
+    role_id            uuid NOT NULL REFERENCES custom_role (id) ON DELETE RESTRICT,
+    reports_to_role_id uuid REFERENCES custom_role (id) ON DELETE SET NULL,
+    start_date         date NOT NULL DEFAULT current_date,
+    end_date           date,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT custom_person_dates CHECK (end_date IS NULL OR end_date >= start_date)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_person_user_unique ON custom_person (workspace_id, user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS custom_person_role_idx ON custom_person (workspace_id, role_id);
+COMMENT ON TABLE custom_person IS 'Custom (not Plane): an employee, the role they hold and (once linked) their Plane login.';
+
+-- Every role a person has held. A row whose effective_date is still in the future and whose
+-- applied_at is NULL is a pending change; it is applied on or after that date.
+CREATE TABLE IF NOT EXISTS custom_person_history (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id       uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id          uuid NOT NULL REFERENCES custom_person (id) ON DELETE CASCADE,
+    kind               text NOT NULL CHECK (kind IN ('join', 'move', 'leave', 'return')),
+    role_id            uuid REFERENCES custom_role (id) ON DELETE SET NULL,
+    reports_to_role_id uuid REFERENCES custom_role (id) ON DELETE SET NULL,
+    role_name          text,
+    department_name    text,
+    effective_date     date NOT NULL,
+    applied_at         timestamptz,
+    cancelled_at       timestamptz,
+    changed_by_id      uuid REFERENCES users (id) ON DELETE SET NULL,
+    created_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS custom_person_history_person_idx ON custom_person_history (person_id, effective_date);
+CREATE INDEX IF NOT EXISTS custom_person_history_pending_idx ON custom_person_history (workspace_id, effective_date) WHERE applied_at IS NULL AND cancelled_at IS NULL;
+COMMENT ON TABLE custom_person_history IS 'Custom (not Plane): role history per person, including changes dated in the future that are not applied yet.';
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'custom_department_lead_role_fk') THEN
+        ALTER TABLE custom_department ADD CONSTRAINT custom_department_lead_role_fk
+            FOREIGN KEY (lead_role_id) REFERENCES custom_role (id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'custom_role_acting_person_fk') THEN
+        ALTER TABLE custom_role ADD CONSTRAINT custom_role_acting_person_fk
+            FOREIGN KEY (acting_person_id) REFERENCES custom_person (id) ON DELETE SET NULL;
+    END IF;
+END $$;
+
+-- --------------------------------------------------------------------------------------------
+-- Audit trail: who changed what and when, with the values before and after.
+CREATE TABLE IF NOT EXISTS custom_audit (
+    id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id  uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    at            timestamptz NOT NULL DEFAULT clock_timestamp(),
+    actor_user_id uuid REFERENCES users (id) ON DELETE SET NULL,
+    actor_name    text,
+    area          text NOT NULL CHECK (area IN ('chart', 'tickets', 'shifts', 'settings')),
+    action        text NOT NULL,
+    entity_type   text NOT NULL,
+    entity_id     uuid,
+    summary       text NOT NULL,
+    before        jsonb,
+    after         jsonb
+);
+-- Wall-clock time, not transaction time: several rows written by one request keep their order.
+ALTER TABLE custom_audit ALTER COLUMN at SET DEFAULT clock_timestamp();
+CREATE INDEX IF NOT EXISTS custom_audit_at_idx ON custom_audit (workspace_id, at DESC);
+CREATE INDEX IF NOT EXISTS custom_audit_entity_idx ON custom_audit (entity_id);
+COMMENT ON TABLE custom_audit IS 'Custom (not Plane): audit trail of chart, shift and settings changes made through org-api.';
+
+-- Per-workspace settings (limits and thresholds), one row per key.
+CREATE TABLE IF NOT EXISTS custom_setting (
+    workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    key          text NOT NULL,
+    value        jsonb NOT NULL,
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, key)
+);
+COMMENT ON TABLE custom_setting IS 'Custom (not Plane): per-workspace settings read by org-api.';
+
+-- --------------------------------------------------------------------------------------------
+-- Tasks. A task itself is a Plane work item in the Tasks project (identifier TSK); these tables
+-- hold what Plane has no field for.
+
+-- A task type: its default team and priority, how many working days it should take, and the type
+-- that follows it in a chain (the next task is created when a task of this type is done).
+CREATE TABLE IF NOT EXISTS custom_task_type (
+    id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id          uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name                  text NOT NULL,
+    description           text,
+    default_department_id uuid REFERENCES custom_department (id) ON DELETE SET NULL,
+    default_priority      text NOT NULL DEFAULT 'medium' CHECK (default_priority IN ('urgent', 'high', 'medium', 'low', 'none')),
+    turnaround_days       integer CHECK (turnaround_days BETWEEN 0 AND 365),
+    next_type_id          uuid REFERENCES custom_task_type (id) ON DELETE SET NULL,
+    recurrence            text NOT NULL DEFAULT 'none' CHECK (recurrence IN ('none', 'weekly', 'monthly')),
+    label_id              uuid,                 -- the Plane label that mirrors the type in Plane's own lists
+    retired_at            timestamptz,
+    created_at            timestamptz NOT NULL DEFAULT now(),
+    updated_at            timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT custom_task_type_not_self CHECK (next_type_id IS DISTINCT FROM id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_task_type_name_unique ON custom_task_type (workspace_id, lower(name)) WHERE retired_at IS NULL;
+COMMENT ON TABLE custom_task_type IS 'Custom (not Plane): task types with default team, priority, turnaround in working days and the next type in the chain.';
+
+-- An intake template: a form (or another system) that opens a parent record and its first task(s).
+CREATE TABLE IF NOT EXISTS custom_intake_template (
+    id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id   uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    name           text NOT NULL,
+    description    text,
+    title_pattern  text NOT NULL,                    -- e.g. 'Claim {reference}: {customer}'
+    fields         jsonb NOT NULL DEFAULT '[]',      -- [{key, label, required}]
+    first_type_ids uuid[] NOT NULL DEFAULT '{}',     -- the task types the intake starts with
+    key_hash       text,                             -- SHA-256 of the key another system sends; the key itself is not stored
+    key_hint       text,                             -- its last four characters, to tell keys apart
+    retired_at     timestamptz,
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_intake_template_name_unique ON custom_intake_template (workspace_id, lower(name)) WHERE retired_at IS NULL;
+COMMENT ON TABLE custom_intake_template IS 'Custom (not Plane): intake templates that open a parent record and its first tasks, from a form or another system.';
+
+-- One row per work item of the Tasks project.
+CREATE TABLE IF NOT EXISTS custom_task (
+    issue_id               uuid PRIMARY KEY REFERENCES issues (id) ON DELETE CASCADE,
+    workspace_id           uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id             uuid NOT NULL,
+    type_id                uuid REFERENCES custom_task_type (id) ON DELETE SET NULL,
+    department_id          uuid REFERENCES custom_department (id) ON DELETE SET NULL,   -- the team; stays with the task
+    origin                 text CHECK (origin IN ('person', 'intake', 'chain', 'recurring', 'system', 'plane')),
+    is_parent              boolean NOT NULL DEFAULT false,   -- a parent record (a claim, a case), not a task to do
+    template_id            uuid REFERENCES custom_intake_template (id) ON DELETE SET NULL,
+    intake_data            jsonb,
+    previous_issue_id      uuid,                             -- the task whose completion created this one
+    next_issue_id          uuid,                             -- the task created when this one was done
+    moved_at               timestamptz,                      -- the owner moved to another department; waits for the old lead
+    moved_from_user_id     uuid,
+    moved_to_department_id uuid,
+    escalation_level       integer NOT NULL DEFAULT 0,
+    escalated_at           timestamptz,
+    created_at             timestamptz NOT NULL DEFAULT now(),
+    updated_at             timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS custom_task_department_idx ON custom_task (workspace_id, department_id);
+CREATE INDEX IF NOT EXISTS custom_task_type_idx ON custom_task (type_id);
+COMMENT ON TABLE custom_task IS 'Custom (not Plane): per work item of the Tasks project: type, team, origin, chain links, moved marker.';
+
+-- Plane activity rows the scheduler has already acted on (rules.py re-reads a sliding window).
+CREATE TABLE IF NOT EXISTS custom_processed_activity (
+    activity_id  uuid PRIMARY KEY,
+    processed_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE custom_processed_activity IS 'Custom (not Plane): ids of issue_activities rows already handled by the org-api scheduler.';
+
+-- --------------------------------------------------------------------------------------------
+-- Clock in / out. A shift itself is a Plane work item in the Attendance project (identifier ATT).
+-- A manager's correction of a clock-out is kept here: Plane stamps completed_at with "now" on every
+-- change to a completed state, so org-api writes the real end time by SQL and re-applies the
+-- latest row of this table whenever Plane has overwritten it.
+CREATE TABLE IF NOT EXISTS custom_shift_fix (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id     uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    issue_id         uuid NOT NULL REFERENCES issues (id) ON DELETE CASCADE,
+    person_user_id   uuid,
+    old_end          timestamptz,
+    new_end          timestamptz NOT NULL,
+    reason           text NOT NULL,
+    fixed_by_user_id uuid,
+    fixed_by_name    text NOT NULL,
+    created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS custom_shift_fix_issue_idx ON custom_shift_fix (issue_id, created_at DESC);
+COMMENT ON TABLE custom_shift_fix IS 'Custom (not Plane): corrected clock-out times of shifts (ATT work items), with the old value, the reason and who fixed it.';
+
+-- --------------------------------------------------------------------------------------------
+-- Views and notifications.
+
+-- A person's saved ticket filter (the hash parameters of /tasks), optionally pinned to the home page.
+CREATE TABLE IF NOT EXISTS custom_saved_filter (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id      uuid NOT NULL,
+    name         text NOT NULL,
+    filter       jsonb NOT NULL DEFAULT '{}'::jsonb,
+    pinned       boolean NOT NULL DEFAULT false,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_saved_filter_name_unique ON custom_saved_filter (workspace_id, user_id, lower(name));
+COMMENT ON TABLE custom_saved_filter IS 'Custom (not Plane): a person''s saved ticket filters; pinned ones show on the home page.';
+
+-- The in-app inbox. dedupe_key makes each event tell a person once (e.g. overdue:<issue>:<deadline>).
+CREATE TABLE IF NOT EXISTS custom_notification (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id      uuid NOT NULL,
+    kind         text NOT NULL,
+    title        text NOT NULL,
+    body         text,
+    issue_id     uuid,
+    link         text,
+    dedupe_key   text NOT NULL,
+    channel      text NOT NULL DEFAULT 'in_app',
+    created_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
+    read_at      timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS custom_notification_dedupe ON custom_notification (workspace_id, user_id, dedupe_key);
+CREATE INDEX IF NOT EXISTS custom_notification_inbox_idx ON custom_notification (workspace_id, user_id, created_at DESC);
+COMMENT ON TABLE custom_notification IS 'Custom (not Plane): the in-app inbox written by org-api (assigned, reassigned, due tomorrow, overdue, mentioned, done, manager changed, shift flagged, escalation, clock reminders).';
+
+-- How each person wants to be told: in_app, email or both (email is stored, not sent yet), and which kinds are switched off.
+CREATE TABLE IF NOT EXISTS custom_notification_pref (
+    workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id      uuid NOT NULL,
+    channel      text NOT NULL DEFAULT 'in_app' CHECK (channel IN ('in_app', 'email', 'both')),
+    muted        jsonb NOT NULL DEFAULT '[]'::jsonb,
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (workspace_id, user_id)
+);
+COMMENT ON TABLE custom_notification_pref IS 'Custom (not Plane): notification channel per person (in_app, email, both) and the kinds they switched off.';
+
+-- Who each person's manager was when the scheduler last looked, to tell people when it changes.
+CREATE TABLE IF NOT EXISTS custom_manager_snapshot (
+    workspace_id      uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    person_id         uuid NOT NULL,
+    manager_person_id uuid,
+    PRIMARY KEY (workspace_id, person_id)
+);
+COMMENT ON TABLE custom_manager_snapshot IS 'Custom (not Plane): each person''s derived manager at the scheduler''s last look, for the "my manager changed" notification.';
