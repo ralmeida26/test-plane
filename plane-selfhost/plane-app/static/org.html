@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Org chart</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+      --line: #c3c2b7; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --accent-soft: #cde2fb; --critical: #d03b3b;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #4a4a46; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; }
+    }
+    /* Forced by ?theme= when embedded in Plane (Plane's theme wins over the system one). */
+    html[data-theme="light"] {
+      color-scheme: light;
+      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+      --line: #c3c2b7; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --accent-soft: #cde2fb; --critical: #d03b3b;
+    }
+    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #4a4a46; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--page); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45; }
+    a { color: var(--accent); }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; padding: 1.25rem 1.5rem 0; }
+    header h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
+    header nav { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; flex-wrap: wrap; }
+    main { max-width: 72rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid; gap: 1rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; }
+    .card h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 0.75rem; font-weight: 600; }
+    .muted { color: var(--muted); } .secondary { color: var(--ink-2); }
+    .hidden { display: none !important; }
+    .center { text-align: center; padding: 3rem 1rem; }
+    label { display: block; font-size: 0.85rem; color: var(--ink-2); margin: 0.6rem 0 0.2rem; }
+    input, select { font: inherit; width: 100%; padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--ink); }
+    button { font: inherit; font-weight: 600; padding: 0.45rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.danger { color: var(--critical); }
+    button.small { padding: 0.2rem 0.55rem; font-size: 0.82rem; font-weight: 500; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+    .toolbar .spacer { flex: 1; }
+    .notice { margin-top: 0.5rem; font-size: 0.88rem; min-height: 1.2em; }
+    .notice.error { color: var(--critical); }
+    .badge { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; border: 1px solid var(--border); color: var(--ink-2); white-space: nowrap; }
+
+    /* ---- the chart: nested lists with CSS connectors ---- */
+    .chart-scroll { overflow-x: auto; padding: 0.5rem 0 1rem; }
+    .tree, .tree ul { display: flex; justify-content: center; list-style: none; margin: 0; padding: 24px 0 0; position: relative; }
+    .tree { padding-top: 0; min-width: max-content; margin: 0 auto; }
+    .tree ul::before { content: ''; position: absolute; top: 0; left: 50%; height: 24px; border-left: 1px solid var(--line); }
+    .tree li { position: relative; padding: 24px 10px 0; text-align: center; }
+    .tree > li { padding-top: 0; }
+    .tree li::before, .tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 24px; border-top: 1px solid var(--line); }
+    .tree li::after { right: auto; left: 50%; border-left: 1px solid var(--line); }
+    .tree li:only-child::before, .tree li:only-child::after { display: none; }
+    .tree li:only-child { padding-top: 24px; }
+    .tree > li:only-child { padding-top: 0; }
+    .tree li:first-child::before, .tree li:last-child::after { border: 0 none; }
+    .tree li:last-child::before { border-right: 1px solid var(--line); border-radius: 0 8px 0 0; }
+    .tree li:first-child::after { border-radius: 8px 0 0 0; }
+    .node { display: inline-block; width: 12.5rem; padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-align: left; cursor: pointer; vertical-align: top; }
+    .node:hover { border-color: var(--accent); }
+    .node.focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .node.ancestor { background: var(--page); }
+    .node .name { font-weight: 600; display: block; }
+    .node .name.me::after { content: ' (you)'; font-weight: 400; color: var(--muted); }
+    .node .title { color: var(--ink-2); font-size: 0.82rem; display: block; }
+    .node .more { display: block; margin-top: 0.3rem; font-size: 0.78rem; color: var(--muted); }
+    .node .more b { color: var(--accent); font-weight: 500; }
+    .legend { font-size: 0.85rem; color: var(--muted); margin: 0.5rem 0 0; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 0.5rem; }
+    th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-weight: 600; color: var(--ink-2); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .two { display: grid; gap: 1rem; grid-template-columns: 1.4fr 1fr; }
+    @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+    .row-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.75rem; }
+    .foot { font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0; }
+    code { font-size: 0.85em; }
+    body.embed header { display: none; }
+    body.embed main { max-width: none; padding: 1rem 1.25rem 2rem; }
+    body.embed { background: transparent; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Org chart</h1>
+    <span class="secondary" id="who"></span>
+    <nav><a href="/" id="back-link">Back to Plane</a><a href="/approvals">Approvals</a><a href="/leave">Leave</a><a href="/okrs">OKRs</a><a href="/clock">Clock in / out</a><a href="/blank">Analytics</a></nav>
+  </header>
+
+  <main>
+    <section class="card center" id="gate">Loading…</section>
+
+    <section class="card hidden" id="chart-card">
+      <div class="toolbar">
+        <button id="btn-me">Centre on me</button>
+        <button id="btn-up">↑ View up</button>
+        <button id="btn-down">↓ View down</button>
+        <span class="secondary" id="depth-info"></span>
+        <span class="spacer"></span>
+        <span class="secondary" id="focus-info"></span>
+      </div>
+      <div class="chart-scroll"><ul class="tree" id="tree"></ul></div>
+      <p class="legend">Click any person to centre the chart on them. "View up" adds the next manager above; "View down" adds the next level of reports below. Managers above show how many other people they manage.</p>
+    </section>
+
+    <div class="two hidden" id="bottom">
+      <section class="card">
+        <h2>Everyone</h2>
+        <table><thead><tr><th>Person</th><th>Role</th><th>Job title</th><th>Reports to</th><th class="num">Reports</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+        <p class="foot">Source: the <code>custom_org_chart</code> table in Plane's own PostgreSQL database, served by the <code>org-api</code> service. People are Plane workspace members; the approvals and OKR pages read the same table.</p>
+      </section>
+      <section class="card" id="edit-card">
+        <h2 id="edit-title">Add or change a person</h2>
+        <div id="edit-form">
+          <label for="f-person">Person</label>
+          <select id="f-person"></select>
+          <label for="f-manager">Reports to</label>
+          <select id="f-manager"></select>
+          <label for="f-role">Role</label>
+          <select id="f-role">
+            <option value="executive">Executive</option>
+            <option value="manager">Manager</option>
+            <option value="individual_contributor">Individual contributor</option>
+          </select>
+          <label for="f-title">Job title (optional)</label>
+          <input id="f-title" placeholder="e.g. Head of Engineering">
+          <div class="row-actions">
+            <button class="primary" id="f-save">Save</button>
+            <button class="danger hidden" id="f-remove">Remove from chart</button>
+          </div>
+          <div class="notice" id="f-notice"></div>
+        </div>
+        <p class="muted" id="edit-readonly" style="margin:0">Only workspace admins can change the org chart.</p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const PARAMS = new URLSearchParams(location.search);
+    const EMBED = PARAMS.get('embed') === '1';
+    const WANTED_WORKSPACE = PARAMS.get('workspace') || (() => { try { return localStorage.getItem('plane-apps.workspace'); } catch { return null; } })();
+    if (PARAMS.get('theme')) document.documentElement.dataset.theme = PARAMS.get('theme');
+    if (EMBED) {
+      document.body.classList.add('embed');
+      // Inside Plane's page area: links to Plane itself leave the frame instead of nesting Plane in Plane.
+      document.addEventListener('click', (e) => {
+        const a = e.target.closest('a[href]'); if (!a || a.target) return;
+        const u = new URL(a.href, location.href);
+        if (u.origin === location.origin && !(u.pathname === location.pathname && u.hash)) a.target = '_top';
+      }, true);
+    }
+    const orderWorkspaces = (list) => list.sort((a, b) => (b.slug === WANTED_WORKSPACE) - (a.slug === WANTED_WORKSPACE));
+    const rememberWorkspace = (ws) => { try { localStorage.setItem('plane-apps.workspace', ws.slug); } catch {} };
+    const asList = (d) => Array.isArray(d) ? d : (d && d.results) || [];
+    const ROLE_NAMES = { executive: 'Executive', manager: 'Manager', individual_contributor: 'Individual contributor' };
+    async function api(url, opts = {}) {
+      const headers = { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
+      const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
+      const text = await res.text();
+      let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (!res.ok) { const e = new Error((data && (data.error || data.detail)) || ('HTTP ' + res.status)); e.status = res.status; throw e; }
+      return data;
+    }
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    const nameOfRow = (r) => r.display_name || [r.first_name, r.last_name].filter(Boolean).join(' ') || r.user_id;
+
+    let me, slug, chart = null, people = new Map(), memberNames = new Map(), editing = null;
+    let focus = null, up = 1, down = 1;
+
+    async function pickWorkspace() {
+      const workspaces = orderWorkspaces(asList(await api('/api/users/me/workspaces/')));
+      if (workspaces[0]) rememberWorkspace(workspaces[0]);
+      return workspaces[0] || null;
+    }
+    async function load() {
+      chart = await api('/org/api/chart?workspace=' + encodeURIComponent(slug));
+      people = new Map(chart.people.map((p) => [p.user_id, { ...p, name: nameOfRow(p), children: [] }]));
+      for (const p of people.values()) if (p.manager_user_id && people.has(p.manager_user_id)) people.get(p.manager_user_id).children.push(p);
+      for (const p of people.values()) p.children.sort((a, b) => a.name.localeCompare(b.name));
+      memberNames = new Map(chart.members.map((m) => [m.user_id, nameOfRow(m)]));
+      if (!focus || !people.has(focus)) focus = people.has(me.id) ? me.id : ([...people.keys()][0] || null);
+      render();
+    }
+    const nameOf = (id) => id ? ((people.get(id) || {}).name || memberNames.get(id) || 'Unknown') : '—';
+    function managersAbove(id) { const out = []; let p = people.get(id); const seen = new Set(); while (p && p.manager_user_id && people.has(p.manager_user_id) && !seen.has(p.manager_user_id)) { seen.add(p.manager_user_id); p = people.get(p.manager_user_id); out.push(p); } return out; }
+    function depthBelow(p) { return p.children.length ? 1 + Math.max(...p.children.map(depthBelow)) : 0; }
+    function writeHash() { location.hash = `focus=${focus}&up=${up}&down=${down}`; }
+    function readHash() { const h = new URLSearchParams(location.hash.replace(/^#/, '')); if (h.get('focus')) focus = h.get('focus'); if (h.get('up')) up = Math.max(0, parseInt(h.get('up'), 10) || 0); if (h.get('down')) down = Math.max(0, parseInt(h.get('down'), 10) || 0); }
+    function setFocus(id) { focus = id; up = 1; down = 1; writeHash(); render(); $('chart-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+    // ---- chart ----------------------------------------------------------------------
+    function nodeEl(p, kind, pathChild) {
+      const box = el('div', 'node ' + kind);
+      box.setAttribute('role', 'button'); box.tabIndex = 0;
+      const name = el('span', 'name' + (p.user_id === me.id ? ' me' : ''), p.name); box.appendChild(name);
+      box.appendChild(el('span', 'badge', ROLE_NAMES[p.role] || p.role));
+      if (p.title) box.appendChild(el('span', 'title', p.title));
+      const others = kind === 'ancestor' ? p.children.filter((c) => c !== pathChild).length : 0;
+      const more = el('span', 'more');
+      if (kind === 'ancestor' && others) { more.appendChild(document.createTextNode('also manages ')); more.appendChild(el('b', '', `${others} other${others === 1 ? '' : 's'}`)); }
+      else if (kind !== 'ancestor' && p.children.length) more.textContent = `${p.children.length} direct report${p.children.length === 1 ? '' : 's'}`;
+      else if (kind !== 'ancestor') more.textContent = 'no direct reports';
+      box.appendChild(more);
+      const go = () => setFocus(p.user_id);
+      box.addEventListener('click', go);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+      return box;
+    }
+    function subtree(p, levels) {
+      const li = el('li'); li.appendChild(nodeEl(p, p.user_id === focus ? 'focus' : 'below'));
+      if (levels > 0 && p.children.length) { const ul = el('ul'); for (const c of p.children) ul.appendChild(subtree(c, levels - 1)); li.appendChild(ul); }
+      return li;
+    }
+    function renderChart() {
+      const tree = $('tree'); tree.textContent = '';
+      const f = people.get(focus); if (!f) { tree.appendChild(el('li', 'muted', 'Nobody to show.')); return; }
+      const ancestors = managersAbove(focus);           // nearest first
+      const shown = ancestors.slice(0, up).reverse();   // top-most first
+      const path = [...shown, f];
+      let host = tree;
+      for (let i = 0; i < shown.length; i++) {
+        const li = el('li'); li.appendChild(nodeEl(shown[i], 'ancestor', path[i + 1]));
+        const ul = el('ul'); li.appendChild(ul); host.appendChild(li); host = ul;
+      }
+      host.appendChild(subtree(f, down));
+      $('btn-up').disabled = up >= ancestors.length;
+      $('btn-down').disabled = down >= depthBelow(f);
+      $('btn-me').disabled = focus === me.id && up === 1 && down === 1;
+      $('depth-info').textContent = `${Math.min(up, ancestors.length)} level${Math.min(up, ancestors.length) === 1 ? '' : 's'} up · ${Math.min(down, depthBelow(f))} down`;
+      $('focus-info').textContent = `Centred on ${f.name}` + (ancestors.length ? ` · reports to ${ancestors[0].name}` : ' · top of the chart');
+    }
+
+    // ---- table + admin form ---------------------------------------------------------
+    function render() {
+      $('who').textContent = `Signed in as ${nameOf(me.id)} · ${chart.workspace.name} workspace`;
+      $('back-link').href = `/${slug}/`;
+      renderChart();
+      const body = $('rows'); body.textContent = '';
+      for (const p of [...people.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+        const tr = el('tr');
+        const td1 = el('td'); const b = el('button', 'small', p.name); b.style.fontWeight = '600'; b.addEventListener('click', () => setFocus(p.user_id)); td1.appendChild(b); tr.appendChild(td1);
+        for (const t of [ROLE_NAMES[p.role] || p.role, p.title || '—', nameOf(p.manager_user_id)]) tr.appendChild(el('td', '', t));
+        tr.appendChild(el('td', 'num', String(p.children.length)));
+        const td = el('td'); if (chart.can_edit) { const e = el('button', 'small', 'Edit'); e.addEventListener('click', () => startEdit(p.user_id)); td.appendChild(e); } tr.appendChild(td);
+        body.appendChild(tr);
+      }
+      $('edit-form').classList.toggle('hidden', !chart.can_edit); $('edit-readonly').classList.toggle('hidden', chart.can_edit);
+      if (chart.can_edit) renderForm();
+    }
+    function renderForm() {
+      const person = $('f-person'), manager = $('f-manager');
+      const prev = person.value;
+      person.textContent = '';
+      for (const m of chart.members) { const o = document.createElement('option'); o.value = m.user_id; o.textContent = nameOfRow(m) + (people.has(m.user_id) ? '' : ' (not in chart yet)'); person.appendChild(o); }
+      if (editing && [...person.options].some((o) => o.value === editing)) person.value = editing; else if ([...person.options].some((o) => o.value === prev)) person.value = prev;
+      const fill = () => {
+        const id = person.value; const row = people.get(id);
+        manager.textContent = ''; const none = document.createElement('option'); none.value = ''; none.textContent = 'Nobody (top of the chart)'; manager.appendChild(none);
+        for (const p of [...people.values()].filter((p) => p.user_id !== id).sort((a, b) => a.name.localeCompare(b.name))) { const o = document.createElement('option'); o.value = p.user_id; o.textContent = p.name; manager.appendChild(o); }
+        manager.value = row && row.manager_user_id && people.has(row.manager_user_id) ? row.manager_user_id : '';
+        $('f-role').value = row ? row.role : 'individual_contributor';
+        $('f-title').value = row ? (row.title || '') : '';
+        $('f-remove').classList.toggle('hidden', !row);
+        $('edit-title').textContent = row ? `Change ${row.name}` : 'Add a person to the chart';
+      };
+      person.onchange = () => { editing = person.value; fill(); };
+      fill();
+    }
+    function startEdit(id) { editing = id; renderForm(); $('edit-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    async function save() {
+      const n = $('f-notice'); n.textContent = ''; n.classList.remove('error'); $('f-save').disabled = true;
+      try {
+        const r = await api('/org/api/people?workspace=' + encodeURIComponent(slug), { method: 'POST', body: JSON.stringify({
+          user_id: $('f-person').value, manager_user_id: $('f-manager').value || null, role: $('f-role').value, title: $('f-title').value.trim() || null }) });
+        editing = r.person.user_id; await load(); n.textContent = 'Saved.';
+      } catch (e) { n.textContent = e.message; n.classList.add('error'); }
+      $('f-save').disabled = false;
+    }
+    async function remove() {
+      const n = $('f-notice'); n.textContent = ''; n.classList.remove('error');
+      const id = $('f-person').value; const row = people.get(id); if (!row) return;
+      if (!confirm(`Remove ${row.name} from the org chart?${row.children.length ? ' ' + row.children.length + ' direct report(s) will move up to ' + nameOf(row.manager_user_id) + '.' : ''}`)) return;
+      try { const r = await api('/org/api/people/' + id + '?workspace=' + encodeURIComponent(slug), { method: 'DELETE' }); editing = null; if (focus === id) focus = me.id; await load(); n.textContent = `Removed. ${r.reports_moved} report(s) moved up.`; }
+      catch (e) { n.textContent = e.message; n.classList.add('error'); }
+    }
+    $('f-save').addEventListener('click', save); $('f-remove').addEventListener('click', remove);
+    $('btn-me').addEventListener('click', () => setFocus(me.id));
+    $('btn-up').addEventListener('click', () => { up += 1; writeHash(); renderChart(); });
+    $('btn-down').addEventListener('click', () => { down += 1; writeHash(); renderChart(); });
+    window.addEventListener('hashchange', () => { readHash(); if (chart) render(); });
+
+    async function init() {
+      const gate = $('gate');
+      try { me = await api('/api/users/me/'); }
+      catch (e) { gate.innerHTML = (e.status === 401 || e.status === 403) ? '<a href="/">Sign in to Plane</a> to see the org chart.' : 'Could not reach Plane: ' + e.message; return; }
+      try {
+        const ws = await pickWorkspace(); if (!ws) { gate.textContent = 'Your account is not in any workspace yet.'; return; }
+        slug = ws.slug; readHash(); await load();
+      } catch (e) { gate.textContent = 'Could not load the org chart: ' + e.message + (e.status === 502 || /^HTTP 5/.test(e.message) ? ' (is the org-api service running?)' : ''); return; }
+      gate.classList.add('hidden'); $('chart-card').classList.remove('hidden'); $('bottom').classList.remove('hidden');
+      if (!people.has(me.id)) $('chart-card').insertAdjacentElement('afterbegin', el('p', 'muted', 'You are not in the org chart yet; showing it from the top. A workspace admin can add you below.'));
+    }
+    init();
+  </script>
+</body>
+</html>

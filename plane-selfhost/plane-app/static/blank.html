@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendance analytics</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+      --grid: #e1e0d9; --baseline: #c3c2b7; --border: rgba(11,11,11,0.10);
+      --series: #2a78d6; --critical: #d03b3b; --accent: #2a78d6; --good: #006300;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7;
+              --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+              --series: #3987e5; --accent: #3987e5; --good: #0ca30c; }
+    }
+    /* Forced by ?theme= when embedded in Plane (Plane's theme wins over the system one). */
+    html[data-theme="light"] {
+      color-scheme: light;
+      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+      --grid: #e1e0d9; --baseline: #c3c2b7; --border: rgba(11,11,11,0.10);
+      --series: #2a78d6; --critical: #d03b3b; --accent: #2a78d6; --good: #006300;
+    }
+    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10); --series: #3987e5; --accent: #3987e5; --good: #0ca30c; }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--page); color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45; }
+    a { color: var(--accent); }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; padding: 1.25rem 1.5rem 0; }
+    header h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
+    header nav { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; align-items: baseline; flex-wrap: wrap; }
+    header button { font: inherit; font-size: 0.9rem; background: none; border: 1px solid var(--border); border-radius: 6px; padding: 0.2rem 0.6rem; color: var(--ink); cursor: pointer; }
+    main { max-width: 62rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid; gap: 1rem; transition: opacity 0.2s; }
+    body.embed header { display: none; }
+    body.embed main { max-width: none; padding: 0.75rem 1.25rem 2rem; }
+    main.loading { opacity: 0.6; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; }
+    .card h2 { font-size: 1rem; margin: 0; font-weight: 600; }
+    .card .sub { margin: 0.2rem 0 0; color: var(--ink-2); font-size: 0.9rem; }
+    .muted { color: var(--muted); } .secondary { color: var(--ink-2); }
+    .center { text-align: center; padding: 3rem 1rem; }
+    .hidden { display: none !important; }
+
+    /* KPI row of stat tiles */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; }
+    .tile .label { font-size: 0.85rem; color: var(--ink-2); }
+    .tile .value { font-size: 2rem; font-weight: 600; line-height: 1.15; margin-top: 0.15rem; }
+    .tile .note { font-size: 0.8rem; color: var(--muted); margin-top: 0.15rem; }
+
+    /* Legend */
+    .legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; margin: 0.9rem 0 0.6rem; font-size: 0.85rem; color: var(--ink-2); }
+    .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+    .swatch { width: 14px; height: 10px; border-radius: 0 3px 3px 0; background: var(--series); display: inline-block; }
+    .swatch.flag { background: var(--critical); }
+    .flag-icon { color: var(--critical); font-weight: 700; margin-right: 0.35em; }
+
+    /* Chart: names | plot | values, rows of fixed height so the columns line up */
+    .chart { display: flex; gap: 0.75rem; position: relative; margin-top: 0.5rem; }
+    .names, .values { flex: none; display: flex; flex-direction: column; }
+    .names { width: 11rem; text-align: right; }
+    .values { width: 7.5rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .plot { flex: 1; position: relative; min-width: 0; }
+    .row { height: 32px; display: flex; align-items: center; }
+    .names .row { justify-content: flex-end; overflow: hidden; }
+    .names .row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.92rem; }
+    .values .row { font-size: 0.88rem; color: var(--ink); }
+    .plot .row { position: relative; cursor: default; outline: none; border-radius: 4px; }
+    .plot .row:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+    .bar { position: absolute; left: 0; top: 6px; height: 20px; border-radius: 0 4px 4px 0; background: var(--series); }
+    .bar.flag { background: var(--critical); }
+    .bar.never { background: none; border: 1px solid var(--critical); border-left: none; }
+    .plot .row:hover .bar, .plot .row:focus-visible .bar { filter: brightness(1.12); outline: 2px solid var(--surface); }
+    .gridline { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--grid); }
+    .gridline.base { background: var(--baseline); }
+    .threshold { position: absolute; top: -1.4rem; bottom: 0; width: 1px; background: var(--ink-2); }
+    .threshold span { position: absolute; top: 0; left: 0.35rem; font-size: 0.75rem; color: var(--ink-2); white-space: nowrap; transform: translateY(-0.1rem); }
+    .axis { position: relative; height: 1.6rem; margin-top: 0.25rem; }
+    .axis span { position: absolute; transform: translateX(-50%); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .axis-title { font-size: 0.75rem; color: var(--muted); text-align: right; }
+    .chart-wrap { padding-top: 1.4rem; }
+
+    /* Tooltip */
+    .tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.85rem; box-shadow: 0 6px 20px rgba(0,0,0,0.15); min-width: 12rem; max-width: 18rem; }
+    .tip strong { font-size: 1rem; display: block; }
+    .tip .l { color: var(--ink-2); }
+
+    /* Table */
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 0.75rem; }
+    th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid var(--grid); vertical-align: top; }
+    th { font-weight: 600; color: var(--ink-2); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .foot { font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0; }
+    @media (max-width: 640px) { .names { width: 7rem; } .values { width: 5.5rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Attendance analytics</h1>
+    <span class="secondary" id="scope"></span>
+    <nav>
+      <a href="/clock">Clock in / out</a>
+      <a href="/approvals">Approvals</a><a href="/leave">Leave</a>
+      <a href="/okrs">OKRs</a>
+      <a href="/" id="attendance-link">Plane</a>
+      <a href="/" id="departments-link" class="hidden">Departments</a>
+      <button type="button" id="refresh">Refresh</button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="card center" id="gate">Loading…</section>
+
+    <section class="kpis hidden" id="kpis">
+      <div class="card tile"><div class="label">People</div><div class="value" id="k-people">—</div><div class="note" id="k-people-note"></div></div>
+      <div class="card tile"><div class="label">Flagged: no clock in or out for over a year</div><div class="value" id="k-flagged">—</div><div class="note" id="k-flagged-note"></div></div>
+      <div class="card tile"><div class="label">Clocked in right now</div><div class="value" id="k-in">—</div><div class="note">open shift started today</div></div>
+      <div class="card tile"><div class="label">Shifts recorded</div><div class="value" id="k-shifts">—</div><div class="note" id="k-shifts-note">work items in the Attendance project</div></div>
+    </section>
+
+    <section class="card hidden" id="chart-card">
+      <h2>Days since each person's last clock in or out</h2>
+      <p class="sub">Longest first. Anyone past the 1-year line, or who has never clocked at all, is flagged.</p>
+      <div class="legend">
+        <span><i class="swatch"></i> Within the last year</span>
+        <span><i class="swatch flag"></i> <b class="flag-icon">⚑</b> Flagged: over a year, or never clocked</span>
+      </div>
+      <div class="chart-wrap">
+        <div class="chart" id="chart">
+          <div class="names" id="names"></div>
+          <div class="plot" id="plot"></div>
+          <div class="values" id="values"></div>
+        </div>
+        <div class="chart">
+          <div class="names"></div>
+          <div class="plot"><div class="axis" id="axis"></div></div>
+          <div class="values"></div>
+        </div>
+        <div class="axis-title">days since last clock event</div>
+      </div>
+      <div class="tip" id="tip" hidden></div>
+    </section>
+
+    <section class="card hidden" id="table-card">
+      <h2>Everyone, in detail</h2>
+      <table>
+        <thead><tr><th>Person</th><th>Department</th><th>Last clock in</th><th>Last clock out</th><th class="num">Days since</th><th>Status</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p class="foot">Source: Plane. People and departments come from the Departments project (assignees of department work items); clock times come from the Attendance project, where each shift is a work item whose creation time is the clock in and whose completion time is the clock out.</p>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const PARAMS = new URLSearchParams(location.search);
+    const EMBED = PARAMS.get('embed') === '1';
+    const WANTED_WORKSPACE = PARAMS.get('workspace') || (() => { try { return localStorage.getItem('plane-apps.workspace'); } catch { return null; } })();
+    if (PARAMS.get('theme')) document.documentElement.dataset.theme = PARAMS.get('theme');
+    if (EMBED) {
+      document.body.classList.add('embed');
+      // Inside Plane's page area: links to Plane itself leave the frame instead of nesting Plane in Plane.
+      document.addEventListener('click', (e) => {
+        const a = e.target.closest('a[href]'); if (!a || a.target) return;
+        const u = new URL(a.href, location.href);
+        if (u.origin === location.origin && !(u.pathname === location.pathname && u.hash)) a.target = '_top';
+      }, true);
+    }
+    const orderWorkspaces = (list) => list.sort((a, b) => (b.slug === WANTED_WORKSPACE) - (a.slug === WANTED_WORKSPACE));
+    const rememberWorkspace = (ws) => { try { localStorage.setItem('plane-apps.workspace', ws.slug); } catch {} };
+    const asList = (d) => Array.isArray(d) ? d : (d && d.results) || [];
+    const DAY = 86400000, YEAR_DAYS = 365;
+
+    async function api(url) {
+      const res = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      const text = await res.text();
+      let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (!res.ok) { const e = new Error((data && (data.error || data.detail)) || ('HTTP ' + res.status)); e.status = res.status; throw e; }
+      return data;
+    }
+    const fmtDateTime = (iso) => iso ? new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+    const fmtDays = (d) => d === null ? 'never' : d.toLocaleString() + (d === 1 ? ' day' : ' days');
+
+    // ---- Plane lookups ------------------------------------------------------
+    async function findContext() {
+      const workspaces = asList(await api('/api/users/me/workspaces/'));
+      orderWorkspaces(workspaces);
+      for (const ws of workspaces) {
+        let projects;
+        try { projects = asList(await api(`/api/workspaces/${ws.slug}/projects/`)); } catch { continue; }
+        const attendance = projects.find((p) => p.identifier === 'ATT');
+        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance, departments: projects.find((p) => p.identifier === 'DEPT') || null }; }
+      }
+      return null;
+    }
+    async function fetchAllIssues(slug, projectId, query = '') {
+      let cursor = '100:0:0', items = [];
+      for (let i = 0; i < 100; i++) {
+        const page = await api(`/api/workspaces/${slug}/projects/${projectId}/issues/?per_page=100&cursor=${cursor}${query}`);
+        items = items.concat(asList(page));
+        if (!page.next_page_results) break;
+        cursor = page.next_cursor;
+      }
+      return items;
+    }
+    async function fetchDepartmentIndex(slug, projectId) {
+      const items = await fetchAllIssues(slug, projectId);
+      const byId = new Map(items.map((i) => [i.id, i]));
+      const path = (i) => (i.parent_id && byId.get(i.parent_id)) ? path(byId.get(i.parent_id)) + ' › ' + i.name : i.name;
+      const byPerson = new Map();
+      for (const i of items) for (const uid of (i.assignee_ids || [])) {
+        if (!byPerson.has(uid)) byPerson.set(uid, []);
+        byPerson.get(uid).push(path(i));
+      }
+      for (const [uid, list] of byPerson) byPerson.set(uid, list.filter((p) => !list.some((q) => q !== p && q.startsWith(p + ' › '))));
+      return byPerson;
+    }
+    async function fetchMembers(slug) {
+      const people = new Map();
+      for (const r of asList(await api(`/api/workspaces/${slug}/members/`))) {
+        const m = (r && typeof r.member === 'object') ? r.member : null;
+        if (!m || m.is_bot) continue;
+        people.set(m.id, m.display_name || [m.first_name, m.last_name].filter(Boolean).join(' ') || m.id);
+      }
+      return people;
+    }
+
+    // ---- shifts: one Attendance work item each ------------------------------
+    function toShift(i) {
+      const outAt = i.completed_at || null;
+      return { id: i.id, person: (i.assignee_ids && i.assignee_ids[0]) || i.created_by,
+               inAt: i.created_at, outAt, open: !outAt && i.state__group === 'started' };
+    }
+    function summarize(shifts) {
+      const per = new Map();
+      for (const s of shifts) {
+        if (!per.has(s.person)) per.set(s.person, { lastIn: null, lastOut: null, open: null, count: 0 });
+        const p = per.get(s.person);
+        p.count++;
+        if (!p.lastIn || s.inAt > p.lastIn) p.lastIn = s.inAt;
+        if (s.outAt && (!p.lastOut || s.outAt > p.lastOut)) p.lastOut = s.outAt;
+        if (s.open && (!p.open || s.inAt > p.open.inAt)) p.open = s;
+      }
+      return per;
+    }
+
+    // ---- data assembly ------------------------------------------------------
+    function buildRows(memberNames, deptIndex, per) {
+      const now = Date.now();
+      const ids = new Set([...memberNames.keys(), ...per.keys()]);
+      const rows = [];
+      for (const id of ids) {
+        const s = per.get(id);
+        const lastIn = s ? s.lastIn : null, lastOut = s ? s.lastOut : null;
+        const lastTs = [lastIn, lastOut].filter(Boolean).map((t) => new Date(t).getTime()).sort((a, b) => b - a)[0] || null;
+        const days = lastTs ? Math.floor((now - lastTs) / DAY) : null;
+        const openSession = !!(s && s.open);
+        rows.push({ id, name: memberNames.get(id) || id, days, flagged: days === null || days > YEAR_DAYS, openSession,
+                    lastIn, lastOut, departments: deptIndex.get(id) || [],
+                    clockedInNow: openSession && (now - new Date(s.open.inAt).getTime()) < DAY });
+      }
+      rows.sort((a, b) => (b.days === null ? Infinity : b.days) - (a.days === null ? Infinity : a.days) || a.name.localeCompare(b.name));
+      return rows;
+    }
+    function statusText(r) {
+      if (!r.flagged) return 'Within the last year';
+      if (r.days === null) return 'Never clocked in';
+      return r.openSession ? 'Over a year · clocked in, never clocked out' : 'Over a year since last clock event';
+    }
+
+    // ---- rendering ----------------------------------------------------------
+    function renderKpis(rows, shiftCount) {
+      const flagged = rows.filter((r) => r.flagged);
+      $('k-people').textContent = rows.length.toLocaleString();
+      $('k-people-note').textContent = rows.filter((r) => r.departments.length).length + ' assigned to a department';
+      $('k-flagged').textContent = (flagged.length ? '⚑ ' : '') + flagged.length.toLocaleString();
+      $('k-flagged-note').textContent = flagged.length ? flagged.map((r) => r.name).join(', ') : 'everyone has clocked within the year';
+      $('k-in').textContent = rows.filter((r) => r.clockedInNow).length.toLocaleString();
+      $('k-shifts').textContent = shiftCount.toLocaleString();
+    }
+
+    function renderChart(rows) {
+      const maxDays = Math.max(YEAR_DAYS, ...rows.map((r) => r.days ?? 0));
+      const axisMax = Math.ceil((maxDays * 1.12) / 100) * 100;
+      const step = Math.max(100, Math.round(axisMax / 5 / 100) * 100);
+      const pct = (d) => (Math.min(d, axisMax) / axisMax * 100) + '%';
+
+      const names = $('names'), plot = $('plot'), values = $('values');
+      names.textContent = ''; plot.textContent = ''; values.textContent = '';
+
+      for (let t = 0; t <= axisMax; t += step) {
+        const g = document.createElement('div'); g.className = 'gridline' + (t === 0 ? ' base' : ''); g.style.left = pct(t); plot.appendChild(g);
+      }
+      const th = document.createElement('div'); th.className = 'threshold'; th.style.left = pct(YEAR_DAYS);
+      const thl = document.createElement('span'); thl.textContent = '1 year'; th.appendChild(thl); plot.appendChild(th);
+
+      for (const r of rows) {
+        const n = document.createElement('div'); n.className = 'row';
+        const ns = document.createElement('span'); ns.textContent = r.name; ns.title = r.name; n.appendChild(ns); names.appendChild(n);
+
+        const row = document.createElement('div'); row.className = 'row'; row.tabIndex = 0; row.setAttribute('role', 'img');
+        row.setAttribute('aria-label', `${r.name}: ${fmtDays(r.days)} since last clock event. ${statusText(r)}.`);
+        const bar = document.createElement('div');
+        bar.className = 'bar' + (r.flagged ? ' flag' : '') + (r.days === null ? ' never' : '');
+        // 0 days (clocked today) still gets a 3px mark at the baseline, so no row reads as missing.
+        bar.style.width = r.days === null ? '100%' : (r.days === 0 ? '3px' : pct(r.days));
+        row.appendChild(bar);
+        row.addEventListener('pointerenter', (ev) => showTip(r, ev)); row.addEventListener('pointermove', (ev) => showTip(r, ev));
+        row.addEventListener('pointerleave', hideTip); row.addEventListener('focus', (ev) => showTip(r, ev)); row.addEventListener('blur', hideTip);
+        plot.appendChild(row);
+
+        const v = document.createElement('div'); v.className = 'row';
+        if (r.flagged) {  // direct-label only the story: the flagged people
+          const icon = document.createElement('b'); icon.className = 'flag-icon'; icon.textContent = '⚑';
+          v.appendChild(icon); v.appendChild(document.createTextNode(r.days === null ? 'never' : r.days.toLocaleString() + ' d'));
+        }
+        values.appendChild(v);
+      }
+      const axis = $('axis'); axis.textContent = '';
+      for (let t = 0; t <= axisMax; t += step) { const s = document.createElement('span'); s.style.left = pct(t); s.textContent = t.toLocaleString(); axis.appendChild(s); }
+    }
+
+    function showTip(r, ev) {
+      const tip = $('tip'); tip.textContent = '';
+      const strong = document.createElement('strong'); strong.textContent = r.days === null ? 'Never clocked in' : fmtDays(r.days) + ' since last clock event'; tip.appendChild(strong);
+      const lines = [[r.name, ''], ['Last clock in', fmtDateTime(r.lastIn)], ['Last clock out', fmtDateTime(r.lastOut)],
+                     ['Department', r.departments.join(', ') || '—'], ['Status', statusText(r)]];
+      for (const [l, val] of lines) { const d = document.createElement('div'); if (val) { const s = document.createElement('span'); s.className = 'l'; s.textContent = l + ': '; d.appendChild(s); d.appendChild(document.createTextNode(val)); } else d.textContent = l; tip.appendChild(d); }
+      tip.hidden = false;
+      const card = $('chart-card').getBoundingClientRect();
+      const x = (ev.clientX || (ev.target.getBoundingClientRect().left + 40)) - card.left + 14;
+      const y = (ev.clientY || ev.target.getBoundingClientRect().top) - card.top + 14;
+      tip.style.left = Math.min(x, card.width - tip.offsetWidth - 8) + 'px';
+      tip.style.top = y + 'px';
+    }
+    function hideTip() { $('tip').hidden = true; }
+
+    function renderTable(rows) {
+      const body = $('rows'); body.textContent = '';
+      for (const r of rows) {
+        const tr = document.createElement('tr');
+        const cells = [r.name, r.departments.join(', ') || '—', fmtDateTime(r.lastIn), fmtDateTime(r.lastOut)];
+        for (const t of cells) { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); }
+        const num = document.createElement('td'); num.className = 'num'; num.textContent = r.days === null ? '—' : r.days.toLocaleString(); tr.appendChild(num);
+        const st = document.createElement('td');
+        if (r.flagged) { const i = document.createElement('b'); i.className = 'flag-icon'; i.textContent = '⚑'; st.appendChild(i); }
+        st.appendChild(document.createTextNode(statusText(r))); tr.appendChild(st);
+        body.appendChild(tr);
+      }
+    }
+
+    // ---- load ---------------------------------------------------------------
+    async function load() {
+      const main = $('main'), gate = $('gate');
+      main.classList.add('loading');
+      try {
+        let ctx;
+        try { ctx = await findContext(); }
+        catch (e) {
+          if (e.status === 401 || e.status === 403) { gate.innerHTML = '<a href="/">Sign in to Plane</a> to see attendance analytics.'; return; }
+          throw e;
+        }
+        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the Departments workspace.'; return; }
+        $('scope').textContent = ctx.workspace.name + ' workspace';
+        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
+        $('attendance-link').textContent = 'Attendance in Plane';
+        if (ctx.departments) { $('departments-link').href = `/${ctx.workspace.slug}/projects/${ctx.departments.id}/issues/`; $('departments-link').classList.remove('hidden'); }
+
+        const [memberNames, deptIndex, issues] = await Promise.all([
+          fetchMembers(ctx.workspace.slug),
+          ctx.departments ? fetchDepartmentIndex(ctx.workspace.slug, ctx.departments.id) : Promise.resolve(new Map()),
+          fetchAllIssues(ctx.workspace.slug, ctx.attendance.id),
+        ]);
+        const shifts = issues.map(toShift);
+        const rows = buildRows(memberNames, deptIndex, summarize(shifts));
+        renderKpis(rows, shifts.length);
+        renderChart(rows);
+        renderTable(rows);
+        gate.classList.add('hidden');
+        for (const id of ['kpis', 'chart-card', 'table-card']) $(id).classList.remove('hidden');
+      } catch (e) {
+        gate.classList.remove('hidden');
+        gate.textContent = 'Could not load analytics: ' + e.message;
+      } finally {
+        main.classList.remove('loading');
+      }
+    }
+    $('refresh').addEventListener('click', load);
+    load();
+  </script>
+</body>
+</html>

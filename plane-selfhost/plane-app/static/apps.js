@@ -1,0 +1,283 @@
+// Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
+// "Org chart" item in Plane's sidebar. Loaded by the one script tag added to Plane's index.html
+// (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
+// it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
+// in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
+// any navigation Plane makes (its router calls history.pushState) closes it.
+//
+// How it stays out of Plane's way: it clones Plane's own elements (an icon button in the header, the
+// Drafts item in the sidebar) so the additions inherit Plane's styling, re-inserts them whenever
+// React re-renders, and never touches Plane's own nodes.
+(function () {
+  const APPS = [
+    { id: 'org', label: 'Org chart', hint: 'Who reports to whom, from you up and down', url: '/org', color: '#6250d6',
+      icon: '<rect x="5.5" y="1.5" width="5" height="3.5" rx="1"/><rect x="1" y="11" width="5" height="3.5" rx="1"/><rect x="10" y="11" width="5" height="3.5" rx="1"/><path d="M8 5v3M3.5 11V8h9v3"/>' },
+    { id: 'clock', label: 'Clock in / out', hint: 'Start and end your shift', url: '/clock', color: '#2a78d6',
+      icon: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.5V8l2.5 1.5"/>' },
+    { id: 'attendance', label: 'Attendance', hint: 'Who has not clocked in or out for too long', url: '/blank', color: '#0f8b8d',
+      icon: '<path d="M2 13.5h12"/><path d="M3.5 11V7M7 11V4M10.5 11V8.5M14 11V5.5"/>' },
+    { id: 'leave', label: 'Leave & absence', hint: 'Request time off, see who is away', url: '/leave', color: '#eda100',
+      icon: '<rect x="1.75" y="3" width="12.5" height="11" rx="1.5"/><path d="M1.75 6.5h12.5M5 1.5v3M11 1.5v3"/><path d="M5.5 10.5l1.75 1.5L10.5 9"/>' },
+    { id: 'approvals', label: 'Approvals', hint: 'Repair awards, estimates and spend waiting on you', url: '/approvals', color: '#1baf7a',
+      icon: '<circle cx="8" cy="8" r="6.25"/><path d="M5 8.25l2 2 4-4.5"/>' },
+    { id: 'okrs', label: 'OKRs', hint: 'Company, team and personal targets', url: '/okrs', color: '#d03b3b',
+      icon: '<circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="3.5"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/>' },
+    { id: 'docs', label: 'Technical docs', hint: 'How the apps are built, every feature and the data model', url: '/docs', color: '#52514e',
+      icon: '<path d="M3 2.5h8.5a1.5 1.5 0 0 1 1.5 1.5v9.5H4.5A1.5 1.5 0 0 0 3 15z"/><path d="M3 13.5A1.5 1.5 0 0 1 4.5 12H13"/><path d="M6 6h4M6 8.5h4"/>' },
+  ];
+  const svg = (inner, size) => '<svg viewBox="0 0 16 16" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+  const GRID_ICON = svg('<circle cx="3" cy="3" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="3" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="3" r="1.4" fill="currentColor" stroke="none"/>'
+    + '<circle cx="3" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r="1.4" fill="currentColor" stroke="none"/>'
+    + '<circle cx="3" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="13" r="1.4" fill="currentColor" stroke="none"/>', 16);
+  const MARK = 'data-custom-org-chart';      // our sidebar item
+  const PANEL = 'data-custom-app-panel';     // the panel holding the app iframe
+  const LAUNCH = 'data-custom-app-launcher'; // the 9-dot button
+  const POP = 'data-custom-app-popover';     // the launcher popover
+
+  // ---- which workspace, which theme ---------------------------------------------
+  // Plane's URLs start with the workspace slug (/<slug>/...). Pass it to the app so a user with
+  // several workspaces sees the one they are looking at; non-workspace routes pass nothing.
+  // The role (20 = admin) is kept too, when Plane includes it: the Technical docs page uses it to pick its reading view.
+  let slugs = null, roles = new Map();
+  fetch('/api/users/me/workspaces/', { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : []))
+    .then((list) => { const ws = Array.isArray(list) ? list : (list && list.results) || []; slugs = new Set(ws.map((w) => w.slug)); roles = new Map(ws.map((w) => [w.slug, w.role])); })
+    .catch(() => { slugs = new Set(); });
+  const NOT_WORKSPACES = /^(profile|invitations|create-workspace|onboarding|sign-in|sign-up|accounts|god-mode|spaces|workspace-invitations|m|api|auth)$/;
+  function currentSlug() {
+    const seg = location.pathname.split('/')[1] || '';
+    if (!seg || NOT_WORKSPACES.test(seg)) return null;
+    if (slugs && slugs.size && !slugs.has(seg)) return null;
+    return seg;
+  }
+  function theme() {
+    const t = document.documentElement.getAttribute('data-theme') || '';
+    return /dark/.test(t) ? 'dark' : (/light/.test(t) ? 'light' : '');
+  }
+  const audienceParam = (app, p) => { const s = currentSlug(); if (app.id === 'docs' && s && roles.get(s) === 20) p.set('audience', 'admin'); };
+  function pageUrl(app) {
+    const p = new URLSearchParams({ embed: '1' });
+    const s = currentSlug(); if (s) p.set('workspace', s);
+    const t = theme(); if (t) p.set('theme', t);
+    audienceParam(app, p);
+    return app.url + '?' + p.toString();
+  }
+  function standaloneUrl(app) {
+    const p = new URLSearchParams(); const s = currentSlug(); if (s) p.set('workspace', s);
+    audienceParam(app, p);
+    const q = p.toString(); return app.url + (q ? '?' + q : '');
+  }
+
+  // ---- the open app: in the URL hash --------------------------------------------
+  function appFromHash() {
+    if (location.hash === '#org-chart') return APPS[0];  // the hash the first version used
+    const m = /^#app=([a-z-]+)$/.exec(location.hash);
+    return m ? APPS.find((a) => a.id === m[1]) || null : null;
+  }
+  const hashFor = (app) => '#app=' + app.id;
+
+  // Plane's layout: <main> holds a column with the top app bar ("desktop-header") and, below it,
+  // a flex row that contains the sidebar (#main-sidebar) and, next to it, the page area. The
+  // panel goes inside that page area, so the app bar and the sidebar stay visible and usable.
+  function contentArea() {
+    const sidebar = document.querySelector('#main-sidebar');
+    if (sidebar && sidebar.parentElement) {
+      const row = sidebar.parentElement;
+      const page = [...row.children]
+        .filter((c) => c !== sidebar && !c.hasAttribute(PANEL) && !c.contains(sidebar))
+        .map((c) => ({ c, r: c.getBoundingClientRect() }))
+        .filter((x) => x.r.width > 200 && x.r.height > 100)
+        .sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)[0];
+      if (page) return page.c;
+    }
+    const main = document.querySelector('main');
+    if (!main) return null;
+    const col = [...main.children].find((c) => !c.hasAttribute(PANEL));
+    if (!col) return null;
+    return [...col.children].find((c) => !c.hasAttribute(PANEL) && !/desktop-header/.test(c.className || '') && c.getBoundingClientRect().height > 100) || null;
+  }
+  let savedTitle = null, shownTitle = null;
+  function mount(app) {
+    const host = contentArea();
+    if (!host) return;
+    let panel = host.querySelector(':scope > [' + PANEL + ']');
+    if (!panel) {
+      document.querySelectorAll('[' + PANEL + ']').forEach((p) => p.remove());  // moved containers
+      panel = document.createElement('div');
+      panel.setAttribute(PANEL, '1');
+      const canvas = getComputedStyle(host).backgroundColor;
+      panel.style.cssText = 'position:absolute;inset:0;z-index:30;background:' + (canvas && canvas !== 'rgba(0, 0, 0, 0)' ? canvas : 'var(--color-background-100, #fff)') + ';';
+      const frame = document.createElement('iframe');
+      frame.style.cssText = 'display:block;width:100%;height:100%;border:0;';
+      panel.appendChild(frame);
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(panel);
+    }
+    const frame = panel.firstElementChild;
+    if (frame.dataset.app !== app.id) { frame.dataset.app = app.id; frame.title = app.label; frame.src = pageUrl(app); }
+    if (document.title !== app.label) { if (document.title !== shownTitle) savedTitle = document.title; document.title = app.label; shownTitle = app.label; }
+    markActive(app);
+  }
+  function unmount() {
+    const had = document.querySelectorAll('[' + PANEL + ']');
+    had.forEach((p) => p.remove());
+    if (had.length && document.title === shownTitle && savedTitle) document.title = savedTitle;
+    savedTitle = shownTitle = null;
+    markActive(null);
+  }
+  function sync() { const app = appFromHash(); if (app) mount(app); else unmount(); }
+  function markActive(app) {
+    const on = !!app && app.id === 'org';
+    document.querySelectorAll('a[' + MARK + ']').forEach((a) => {
+      if (on) { a.setAttribute('aria-current', 'page'); a.style.fontWeight = '600'; }
+      else { a.removeAttribute('aria-current'); a.style.fontWeight = ''; }
+    });
+  }
+  function open(app) {
+    if (appFromHash() !== app) history.pushState(null, '', location.pathname + location.search + hashFor(app));
+    sync();
+  }
+
+  // Plane's router navigates with pushState/replaceState; wrap them so the panel follows the address.
+  for (const fn of ['pushState', 'replaceState']) {
+    const orig = history[fn];
+    history[fn] = function () { const r = orig.apply(this, arguments); setTimeout(sync, 0); return r; };
+  }
+  window.addEventListener('popstate', () => setTimeout(sync, 0));
+  window.addEventListener('hashchange', () => setTimeout(sync, 0));
+
+  // ---- the 9-dot launcher in Plane's top bar ----------------------------------------
+  function headerActions() {
+    const header = document.querySelector('.desktop-header');
+    if (!header) return null;
+    const blocks = header.querySelectorAll(':scope > .desktop-header-actions');
+    return blocks.length ? blocks[blocks.length - 1] : null;  // the right-hand group of icon buttons
+  }
+  function ensureLauncher() {
+    const host = headerActions();
+    if (!host) return;
+    if (host.querySelector(':scope > [' + LAUNCH + ']')) return;
+    document.querySelectorAll('[' + LAUNCH + ']').forEach((b) => b.remove());
+    const sample = host.querySelector(':scope > button, :scope > a');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute(LAUNCH, '1');
+    btn.className = sample ? sample.className : '';
+    if (!sample) btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;border:0;background:transparent;color:inherit;cursor:pointer;';
+    btn.setAttribute('aria-label', 'Apps');
+    btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.title = 'Apps';
+    const span = document.createElement('span');
+    span.setAttribute('aria-hidden', 'true');
+    span.className = sample && sample.firstElementChild && sample.firstElementChild.tagName === 'SPAN' ? sample.firstElementChild.className : 'inline-flex shrink-0 items-center justify-center';
+    span.innerHTML = GRID_ICON;
+    btn.appendChild(span);
+    btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); togglePopover(btn); });
+    host.insertBefore(btn, host.firstChild);
+  }
+
+  let pop = null;
+  function onDocClick(e) { if (pop && !pop.contains(e.target) && !e.target.closest('[' + LAUNCH + ']')) closePopover(); }
+  function onKey(e) { if (e.key === 'Escape') closePopover(); }
+  function closePopover() {
+    if (pop) { pop.remove(); pop = null; }
+    document.removeEventListener('click', onDocClick, true);
+    document.removeEventListener('keydown', onKey, true);
+    document.querySelectorAll('[' + LAUNCH + ']').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+  }
+  function togglePopover(btn) { if (pop) closePopover(); else openPopover(btn); }
+  function openPopover(btn) {
+    const r = btn.getBoundingClientRect();
+    pop = document.createElement('div');
+    pop.setAttribute(POP, '1');
+    pop.setAttribute('role', 'menu');
+    pop.setAttribute('aria-label', 'Apps');
+    pop.className = 'rounded-lg border border-subtle bg-surface-1 text-primary shadow-lg';
+    pop.style.cssText = 'position:fixed;top:' + Math.round(r.bottom + 6) + 'px;right:' + Math.max(8, Math.round(window.innerWidth - r.right)) + 'px;z-index:60;width:318px;max-width:calc(100vw - 16px);padding:10px;box-sizing:border-box;font-family:inherit;';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;padding:2px 6px 8px;font-size:12px;';
+    const title = document.createElement('span'); title.textContent = 'Apps'; title.style.cssText = 'font-weight:600;';
+    const sub = document.createElement('span'); sub.textContent = 'Opens inside Plane'; sub.style.cssText = 'opacity:.6;';
+    head.append(title, sub);
+    pop.appendChild(head);
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:4px;';
+    const current = appFromHash();
+    for (const app of APPS) {
+      const a = document.createElement('a');
+      a.href = standaloneUrl(app);
+      a.setAttribute('role', 'menuitem');
+      a.title = app.hint + ' (⌘-click or middle-click for a full page)';
+      a.className = 'hover:bg-layer-transparent-hover';
+      a.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:7px;padding:10px 4px 9px;border-radius:8px;text-decoration:none;color:inherit;text-align:center;font-size:12px;line-height:1.2;'
+        + (current === app ? 'background:rgba(127,127,127,.14);' : '');
+      const badge = document.createElement('span');
+      badge.style.cssText = 'display:inline-flex;width:38px;height:38px;border-radius:11px;align-items:center;justify-content:center;background:' + app.color + '1f;color:' + app.color + ';';
+      badge.innerHTML = svg(app.icon, 22);
+      const label = document.createElement('span'); label.textContent = app.label;
+      a.append(badge, label);
+      a.addEventListener('click', (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;  // let the browser open a full page
+        e.preventDefault(); closePopover(); open(app);
+      });
+      grid.appendChild(a);
+    }
+    pop.appendChild(grid);
+    document.body.appendChild(pop);
+    btn.setAttribute('aria-expanded', 'true');
+    setTimeout(() => { document.addEventListener('click', onDocClick, true); document.addEventListener('keydown', onKey, true); }, 0);
+    const first = grid.querySelector('a'); if (first) first.focus();
+  }
+
+  // ---- the "Org chart" sidebar item -----------------------------------------------
+  function buildItem(drafts) {
+    const item = drafts.cloneNode(true);
+    item.setAttribute('href', location.pathname + hashFor(APPS[0]));
+    item.setAttribute(MARK, '1');
+    item.removeAttribute('aria-current');
+    item.title = APPS[0].label;
+    const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+    let node, done = false;
+    while ((node = walker.nextNode())) { if (!done && node.nodeValue.trim() === 'Drafts') { node.nodeValue = APPS[0].label; done = true; } }
+    if (!done) { const span = item.querySelector('span:not(:has(svg))'); if (span) span.textContent = APPS[0].label; }
+    const old = item.querySelector('svg');
+    if (old) {
+      const tpl = document.createElement('template'); tpl.innerHTML = svg(APPS[0].icon, 16);
+      const icon = tpl.content.firstElementChild;
+      if (old.getAttribute('class')) icon.setAttribute('class', old.getAttribute('class'));
+      if (old.getAttribute('width')) icon.setAttribute('width', old.getAttribute('width'));
+      if (old.getAttribute('height')) icon.setAttribute('height', old.getAttribute('height'));
+      old.replaceWith(icon);
+    }
+    item.className = (item.className || '').split(/\s+/).filter((c) => !/active|selected|current/i.test(c)).join(' ');
+    item.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); open(APPS[0]); }, true);
+    if (appFromHash() === APPS[0]) { item.setAttribute('aria-current', 'page'); item.style.fontWeight = '600'; }
+    return item;
+  }
+  // Plane renders more than one sidebar (narrow and wide); give each one the item, directly
+  // before Drafts, and move it back there if React re-renders the list around it.
+  function ensureFor(drafts) {
+    const wrapper = drafts.parentElement;
+    if (!wrapper) return;
+    const single = wrapper.children.length === 1 && !!wrapper.parentElement;
+    const container = single ? wrapper.parentElement : wrapper;
+    const anchor = single ? wrapper : drafts;
+    let ours = [...container.children].find((c) => c.hasAttribute(MARK));
+    if (!ours) {
+      const item = buildItem(drafts);
+      if (single) { ours = wrapper.cloneNode(false); ours.setAttribute(MARK, '1'); ours.appendChild(item); }
+      else ours = item;
+    }
+    if (ours.nextElementSibling !== anchor) container.insertBefore(ours, anchor);
+  }
+
+  function inject() {
+    document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
+    ensureLauncher();
+    sync();
+  }
+  const observer = new MutationObserver(() => inject());
+  const start = () => { inject(); observer.observe(document.body, { childList: true, subtree: true }); };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+})();

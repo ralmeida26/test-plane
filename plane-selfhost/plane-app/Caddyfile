@@ -1,0 +1,115 @@
+(plane_proxy) {
+	request_body {
+		max_size {$FILE_SIZE_LIMIT}
+	}
+
+	# Custom routes -------------------------------------------------------
+	# Org chart API: the org-api service (custom_org_chart table in Plane's Postgres)
+	handle /org/api/* {
+		reverse_proxy org-api:8080
+	}
+
+	# App launcher + sidebar script injected into Plane's index.html (see web/update-index.sh).
+	# /org/sidebar.js is the path the first version used; both serve static/apps.js.
+	@launcher path /apps/launcher.js /org/sidebar.js
+	handle @launcher {
+		root * /srv/static
+		rewrite * /apps.js
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Org chart page: static/org.html
+	@org path /org /org/ /org.html
+	handle @org {
+		root * /srv/static
+		rewrite * /org.html
+		file_server
+	}
+
+	# Clock in/out page: static/clock.html (all data is read from and written to Plane's own API)
+	@clockpage path /clock /clock/ /clock.html
+	handle @clockpage {
+		root * /srv/static
+		rewrite * /clock.html
+		file_server
+	}
+
+	# Approvals page: static/approvals.html (org chart + approval requests, all stored in Plane)
+	@approvals path /approvals /approvals/ /approvals.html
+	handle @approvals {
+		root * /srv/static
+		rewrite * /approvals.html
+		file_server
+	}
+
+	# Leave & absence page: static/leave.html (requests, approvals and who-is-out, all stored in Plane)
+	@leave path /leave /leave/ /leave.html
+	handle @leave {
+		root * /srv/static
+		rewrite * /leave.html
+		file_server
+	}
+
+	# OKRs page: static/okrs.html (objectives, key results, periods and check-ins, all stored in Plane)
+	@okrs path /okrs /okrs/ /okrs.html
+	handle @okrs {
+		root * /srv/static
+		rewrite * /okrs.html
+		file_server
+	}
+
+	# Analytics page: static/blank.html
+	@blank path /blank /blank/ /blank.html
+	handle @blank {
+		root * /srv/static
+		rewrite * /blank.html
+		file_server
+	}
+
+	# Technical documentation: static/docs.html, and its PDF exports from static/docs/ (export-pdf.sh)
+	@docs path /docs /docs/ /docs.html
+	handle @docs {
+		root * /srv/static
+		rewrite * /docs.html
+		file_server
+	}
+	handle_path /docs/pdf/* {
+		root * /srv/static/docs
+		file_server
+	}
+
+  redir /spaces /spaces/ permanent
+	reverse_proxy /spaces/* space:3000
+
+  redir /god-mode /god-mode/ permanent
+	reverse_proxy /god-mode/* admin:3000
+
+	reverse_proxy /live/* live:3000
+
+	reverse_proxy /api/* api:8000
+
+	reverse_proxy /auth/* api:8000
+
+	reverse_proxy /static/* api:8000
+
+	reverse_proxy /{$BUCKET_NAME}/* plane-minio:9000
+	reverse_proxy /{$BUCKET_NAME} plane-minio:9000
+
+	reverse_proxy /* web:3000
+}
+
+{
+	{$CERT_EMAIL}
+	acme_ca {$CERT_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	{$CERT_ACME_DNS}
+	servers {
+		max_header_size 25MB
+		client_ip_headers X-Forwarded-For X-Real-IP
+		trusted_proxies static {$TRUSTED_PROXIES:0.0.0.0/0}
+	}
+}
+
+{$SITE_ADDRESS} {
+	import plane_proxy
+}

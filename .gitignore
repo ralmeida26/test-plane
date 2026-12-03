@@ -1,0 +1,24 @@
+# macOS and editors
+.DS_Store
+
+# Claude Code per-machine settings
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Plane install state. plane.env holds the secrets; `./setup.sh install` writes a fresh one
+# on each machine. archive/ and backup/ are written by setup.sh.
+plane-selfhost/plane-app/plane.env
+plane-selfhost/plane-app/plane.env.bak
+plane-selfhost/plane-app/archive/
+plane-selfhost/plane-app/backup/
+
+# Written by the seed on each machine: the mock accounts' shared password and that
+# instance's user ids, and the last generated shift list.
+plane-selfhost/plane-app/mock/mock-users.json
+plane-selfhost/plane-app/mock/seed-shifts.json
+
+# Zip bundle of the PDFs that already live under plane-selfhost/plane-app/static/docs/
+technical-documentation.zip

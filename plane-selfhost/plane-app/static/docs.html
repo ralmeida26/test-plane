@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Technical documentation</title>
+  <!--
+    Technical documentation module. One self-contained file, served by Plane's proxy at /docs
+    (Caddyfile) and listed in the 9-dot app launcher (static/apps.js). It is the technical source of
+    truth for this project: every feature, the file and runtime structure, the data model and the
+    database. RULE: any change to the project (a page, apps.js, org/server.py, Caddyfile,
+    docker-compose.yaml, seed.py, README) is also made here, in the same change, and the
+    "Last updated" date and the changelog at the bottom are updated. PDFs: static/docs/export-pdf.sh.
+
+    Authoring format: one long document. Each <h2 id data-group> is a chapter (a page in the
+    reader), each <h3 id> a subsection. The script at the end paginates it. Chapters are numbered by
+    the script only. data-aud="admin" removes an element for readers below that audience.
+  -->
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+      --line: #e1e0d9; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --accent-soft: #cde2fb; --accent-ink: #184f95;
+      --good: #006300; --critical: #d03b3b; --warn: #8a5a00; --warn-soft: #fff4d6; --good-soft: #e3f3e3; --crit-soft: #fde3e3;
+      --code-bg: #f1f0ec; --th: #2b2b29; --th-ink: #f0efec;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+        --line: #2c2c2a; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; --accent-ink: #cde2fb;
+        --good: #0ca30c; --warn: #fab219; --warn-soft: #2d2410; --good-soft: #112811; --crit-soft: #331515; --code-bg: #232321; --th: #e1e0d9; --th-ink: #0b0b0b; }
+    }
+    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+      --line: #2c2c2a; --border: rgba(255,255,255,0.10); --accent: #3987e5; --accent-soft: #184f95; --accent-ink: #cde2fb;
+      --good: #0ca30c; --warn: #fab219; --warn-soft: #2d2410; --good-soft: #112811; --crit-soft: #331515; --code-bg: #232321; --th: #e1e0d9; --th-ink: #0b0b0b; }
+    html[data-theme="light"] { color-scheme: light; }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--page); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.5; }
+    a { color: var(--accent); }
+    h1, h2, h3, h4 { line-height: 1.25; font-weight: 600; }
+    h2 { font-size: 1.6rem; margin: 0 0 1rem; } h3 { font-size: 1.12rem; margin: 2rem 0 0.6rem; } h4 { font-size: 0.98rem; margin: 1.3rem 0 0.4rem; }
+    p, ul, ol { margin: 0.6rem 0; }
+    li { margin: 0.25rem 0; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; background: var(--code-bg); padding: 0.08em 0.35em; border-radius: 4px; }
+    pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; font-size: 0.82rem; line-height: 1.45; }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 0.8rem 0 1rem; }
+    th, td { text-align: left; padding: 0.45rem 0.55rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+    thead th { background: var(--th); color: var(--th-ink); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 0; }
+    thead th:first-child { border-radius: 6px 0 0 0; } thead th:last-child { border-radius: 0 6px 0 0; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .wrap { overflow-x: auto; }
+
+    /* Visual vocabulary */
+    .btn { display: inline-block; padding: 0.05em 0.6em; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; font-size: 0.85em; white-space: nowrap; }
+    .status { display: inline-block; padding: 0.02em 0.55em; border-radius: 6px; border: 1px solid var(--border); font-weight: 600; font-size: 0.82em; white-space: nowrap; color: var(--ink-2); background: var(--surface); }
+    .status.ok { color: var(--good); } .status.warn { color: var(--warn); } .status.bad { color: var(--critical); } .status.info { color: var(--accent); }
+    .path { display: inline-block; padding: 0.02em 0.55em; border-radius: 999px; background: var(--code-bg); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; white-space: nowrap; }
+    kbd { display: inline-block; padding: 0 0.45em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); font-family: inherit; font-size: 0.82em; font-weight: 600; }
+    .tag { display: inline-block; padding: 0 0.5em; border-radius: 999px; font-size: 0.72rem; font-weight: 600; border: 1px solid var(--border); color: var(--ink-2); vertical-align: middle; }
+    .tag.custom { color: var(--accent); border-color: var(--accent); } .tag.stock { color: var(--muted); } .tag.gen { color: var(--warn); border-color: var(--warn); }
+    .callout { border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; padding: 0.7rem 1rem; margin: 1rem 0; background: var(--surface); }
+    .callout > b:first-child { display: block; font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 0.2rem; }
+    .callout.note { border-left-color: var(--accent); } .callout.note > b:first-child { color: var(--accent); }
+    .callout.tip { border-left-color: var(--good); background: var(--good-soft); } .callout.tip > b:first-child { color: var(--good); }
+    .callout.warn { border-left-color: var(--warn); background: var(--warn-soft); } .callout.warn > b:first-child { color: var(--warn); }
+    ol.steps { list-style: none; counter-reset: s; margin: 0.8rem 0; padding: 0; position: relative; }
+    ol.steps li { position: relative; padding: 0 0 1rem 2.4rem; counter-increment: s; }
+    ol.steps li::before { content: counter(s); position: absolute; left: 0; top: -0.1rem; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; display: flex; align-items: center; justify-content: center; }
+    ol.steps li::after { content: ''; position: absolute; left: 0.8rem; top: 1.7rem; bottom: 0; border-left: 2px solid var(--line); }
+    ol.steps li:last-child::after { display: none; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+    .cards a { display: block; padding: 0.85rem 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-decoration: none; color: inherit; }
+    .cards a:hover { border-color: var(--accent); }
+    .cards a b { display: block; color: var(--accent); margin-bottom: 0.2rem; } .cards a span { font-size: 0.88rem; color: var(--ink-2); }
+    .diagram { width: 100%; max-width: 820px; height: auto; display: block; margin: 1rem auto; }
+    .diagram text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .muted { color: var(--muted); } .secondary { color: var(--ink-2); } .small { font-size: 0.88rem; }
+    .content, .page { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+    svg.diagram { max-width: 100%; }
+    code { overflow-wrap: anywhere; }
+    .filetree { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; line-height: 1.55; }
+    .filetree .d { color: var(--ink-2); } .filetree .c { color: var(--muted); }
+
+    /* Layout: sidebar + content */
+    .topbar { display: none; position: sticky; top: 0; z-index: 20; align-items: center; gap: 0.75rem; padding: 0.6rem 1rem; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .topbar button { font: inherit; font-weight: 600; padding: 0.35rem 0.8rem; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--ink); cursor: pointer; }
+    .layout { display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); min-height: 100vh; max-width: 100vw; overflow-x: clip; }
+    .side { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface); padding: 1.1rem 0.9rem 1.5rem; font-size: 0.9rem; }
+    .brand { display: flex; align-items: center; gap: 0.6rem; padding: 0 0.3rem 0.8rem; }
+    .brand svg { flex: none; } .brand b { display: block; font-size: 1rem; line-height: 1.2; }
+    .edition { display: inline-block; margin-top: 0.15rem; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.04em; padding: 0 0.5em; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); }
+    .search { width: 100%; font: inherit; padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--ink); margin: 0.2rem 0 0.8rem; }
+    .group { margin: 0.6rem 0 0.2rem; } .group > b { display: block; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0.4rem 0.4rem 0.2rem; }
+    .group a { display: block; padding: 0.3rem 0.45rem; border-radius: 6px; color: inherit; text-decoration: none; }
+    .group a:hover { background: var(--code-bg); } .group a.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+    .group a .n { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 0.3rem; } .group a.active .n { color: inherit; }
+    .side .foot { margin-top: 1.2rem; padding: 0.8rem 0.4rem 0; border-top: 1px solid var(--line); font-size: 0.8rem; color: var(--ink-2); }
+    .side .foot a { display: inline; } .side .foot p { margin: 0.35rem 0; }
+    .nomatch { color: var(--muted); padding: 0.4rem; display: none; }
+    .content { padding: 2rem 2.5rem 3rem; max-width: 62rem; }
+    .hero { padding: 1.4rem 1.6rem; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); margin-bottom: 1.8rem; }
+    .hero h1 { font-size: 1.9rem; margin: 0 0 0.3rem; } .hero .sub { color: var(--ink-2); margin: 0; font-size: 1.02rem; }
+    .hero .meta { margin: 0.8rem 0 0; font-size: 0.85rem; color: var(--muted); display: flex; gap: 1rem 1.5rem; flex-wrap: wrap; }
+    .page { display: block; }
+    .app .page:not(.active) { display: none; }
+    .otp { border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem 1rem; margin: 0 0 1.4rem; background: var(--surface); font-size: 0.88rem; }
+    .otp b { display: block; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.3rem; }
+    .otp a { display: inline-block; margin: 0.1rem 0.9rem 0.1rem 0; }
+    .pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 0.9rem; }
+    .pager a { text-decoration: none; } .pager a small { display: block; color: var(--muted); font-size: 0.75rem; }
+    .pager .next { text-align: right; margin-left: auto; }
+    .docfoot { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--ink-2); }
+    .docfoot h4 { margin: 0 0 0.3rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .docfoot ul { margin: 0; padding-left: 1.1rem; }
+    .hidden { display: none !important; }
+
+    @media (max-width: 900px) {
+      .topbar { display: flex; }
+      .layout { grid-template-columns: 1fr; }
+      .side { position: fixed; top: 0; left: 0; bottom: 0; width: min(19rem, 86vw); height: auto; z-index: 30; transform: translateX(-102%); transition: transform 0.2s; box-shadow: 0 0 0 100vw rgba(0,0,0,0); }
+      .side.open { transform: none; box-shadow: 0 0 0 100vw rgba(0,0,0,0.35); }
+      .content { padding: 1.2rem 1rem 2.5rem; }
+      .hero h1 { font-size: 1.5rem; } h2 { font-size: 1.35rem; }
+    }
+    /* Print / ?print=1: every page, no chrome, a page break before each chapter */
+    .print-all .side, .print-all .topbar, .print-all .pager, .print-all .otp, .print-all .search { display: none !important; }
+    .print-all .layout { display: block; } .print-all .content { max-width: none; padding: 0.5rem 0; }
+    .print-all .page { display: block !important; break-before: page; padding-top: 0.5rem; } .print-all .page.first-visible { break-before: auto; padding-top: 0; }
+    .print-all h2, .print-all h3, .print-all h4, .print-all thead { break-after: avoid; page-break-after: avoid; }
+    .print-all .page.part-hidden { display: none !important; }
+    .print-all .docfoot { break-before: page; page-break-before: always; }
+    @media print {
+      .side, .topbar, .pager, .otp { display: none !important; }
+      .layout { display: block; } .content { max-width: none; padding: 0; }
+      .page { display: block !important; break-before: page; } .page.first-visible, .page:first-child { break-before: auto; }
+      .page.part-hidden { display: none !important; }
+      a { color: inherit; text-decoration: none; } pre, .callout, tr { break-inside: avoid; } h2, h3, h4 { break-after: avoid; }
+      body { font-size: 11pt; } .hero { border: 0; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar"><button type="button" id="menu-btn" aria-controls="side" aria-expanded="false">Menu</button><b id="topbar-title">Technical documentation</b></div>
+  <div class="layout">
+    <nav class="side" id="side" aria-label="Chapters">
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="1.5" y="1.5" width="31" height="31" rx="8" fill="var(--accent)"/><path d="M10 10h14M10 15h14M10 20h9M10 25h6" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <div><b>Technical docs</b><span class="edition" id="edition">Plane CE v1.5.0 · self-host</span></div>
+      </div>
+      <input class="search" id="search" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      <div id="toc"></div>
+      <p class="nomatch" id="nomatch">No chapter matches.</p>
+      <div class="foot">
+        <p id="aud-line"></p>
+        <p>PDF: <a href="/docs/pdf/technical-documentation.pdf">whole document</a> · <a href="#upkeep-pdf">parts</a></p>
+        <p>Last updated <b>2026-12-03</b></p>
+      </div>
+    </nav>
+
+    <main class="content">
+      <header class="hero">
+        <h1>Technical documentation</h1>
+        <p class="sub">Plane Community Edition, self-hosted, plus the Northwind Claims company apps: org chart, clock in / out, attendance analytics, leave &amp; absence, approvals and OKRs. Every feature, how the project is put together, and where every byte of data lives.</p>
+        <p class="meta"><span>Last updated <b>2026-12-03</b></span><span>Plane <b>v1.5.0</b> (Community Edition)</span><span>Served at <span class="path">/docs</span></span><span>Source: <code>plane-app/static/docs.html</code></span></p>
+      </header>
+
+      <div class="doc" id="doc">
+<h2 id="overview" data-group="Start here">Overview</h2>
+<p>This project is a <b>stock Plane Community Edition v1.5.0</b> self-host (Plane's own <code>setup.sh</code>, Docker Compose) with a small layer added on top so that a motor-claims company, <b>Northwind Claims</b>, can run its people processes inside Plane:</p>
+<ul>
+  <li><b>Six single-file web pages</b> ("apps") served by Plane's own proxy: <span class="path">/org</span> org chart, <span class="path">/clock</span> clock in / out, <span class="path">/blank</span> attendance analytics, <span class="path">/leave</span> leave &amp; absence, <span class="path">/approvals</span> approvals, <span class="path">/okrs</span> OKRs.</li>
+  <li><b>One sidecar service</b>, <code>org-api</code>, that serves the only custom database table, <code>custom_org_chart</code>, because Plane's REST API cannot read a custom table.</li>
+  <li><b>One injected script</b>, <code>apps.js</code>, that adds a Google-style <b>9-dot app launcher</b> to Plane's top bar and an <b>Org chart</b> item to its sidebar, and opens each app inside Plane's page area.</li>
+  <li><b>One seed script</b>, <code>seed.py</code>, that builds the mock company: accounts, workspace, projects, departments, reporting lines, requests, leave, OKRs and a year of clock history.</li>
+  <li><b>This module</b>, <span class="path">/docs</span>, the technical reference that must change whenever the project changes (see <a href="#upkeep">Keeping this document current</a>).</li>
+</ul>
+<p>Nothing inside Plane's images is modified. Every piece of data the pages show lives in Plane itself (its projects, work items, labels, states, cycles, modules and comments) or in the one custom table in Plane's PostgreSQL database. The pages read and write through Plane's REST API using the visitor's own Plane session cookie, so Plane's sign-in and workspace membership are the only accounts and permissions in play.</p>
+
+<div class="callout tip"><b>How to read this</b>
+  A filled pill like <span class="btn">Clock in</span> is a button in a page. A rounded badge like <span class="status ok">Approved</span> is a status the app shows. A grey pill like <span class="path">/leave</span> is a page address. A key cap like <kbd>⌘</kbd> is a keyboard key. <code>monospace</code> names a file, field, table or identifier exactly as it appears in the code or database. Tags mark <span class="tag custom">custom</span> (written for this project), <span class="tag stock">stock</span> (unchanged Plane) and <span class="tag gen">generated</span> (written by a script, do not edit) files. Chapters are numbered by the reader, so the sidebar and the headings always agree.</div>
+
+<h3 id="how-it-connects">How it all connects</h3>
+<svg class="diagram" viewBox="0 0 820 400" role="img" aria-label="Architecture: the browser talks to Caddy on port 80, which routes to the Plane web bundle, the Plane API, the org-api sidecar and the static app pages; the API and org-api share one PostgreSQL database.">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="var(--ink-2)"/></marker></defs>
+  <g font-size="12" fill="var(--ink)">
+    <rect x="20" y="150" width="130" height="78" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="85" y="178" text-anchor="middle" font-weight="600">Browser</text>
+    <text x="85" y="196" text-anchor="middle" fill="var(--ink-2)">Plane session cookie</text>
+    <text x="85" y="212" text-anchor="middle" fill="var(--ink-2)">(signed in to Plane)</text>
+
+    <rect x="205" y="140" width="150" height="98" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="280" y="166" text-anchor="middle" font-weight="600">proxy (Caddy) :80</text>
+    <text x="280" y="186" text-anchor="middle" fill="var(--ink-2)">Caddyfile routes</text>
+    <text x="280" y="202" text-anchor="middle" fill="var(--ink-2)">/clock /org /docs … → files</text>
+    <text x="280" y="218" text-anchor="middle" fill="var(--ink-2)">/api/* → api · /* → web</text>
+
+    <rect x="420" y="20" width="170" height="70" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="505" y="45" text-anchor="middle" font-weight="600">web (Plane SPA)</text>
+    <text x="505" y="63" text-anchor="middle" fill="var(--ink-2)">index.html + launcher.js</text>
+    <text x="505" y="79" text-anchor="middle" fill="var(--ink-2)">9-dot launcher, Org chart item</text>
+
+    <rect x="420" y="112" width="170" height="70" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="505" y="137" text-anchor="middle" font-weight="600">static pages</text>
+    <text x="505" y="155" text-anchor="middle" fill="var(--ink-2)">clock, blank, leave, approvals,</text>
+    <text x="505" y="171" text-anchor="middle" fill="var(--ink-2)">okrs, org, docs (HTML+JS)</text>
+
+    <rect x="420" y="204" width="170" height="70" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="505" y="229" text-anchor="middle" font-weight="600">api (Plane, Django)</text>
+    <text x="505" y="247" text-anchor="middle" fill="var(--ink-2)">/api/users/me, projects,</text>
+    <text x="505" y="263" text-anchor="middle" fill="var(--ink-2)">issues, states, cycles, comments</text>
+
+    <rect x="420" y="296" width="170" height="70" rx="10" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+    <text x="505" y="321" text-anchor="middle" font-weight="600">org-api (Python)</text>
+    <text x="505" y="339" text-anchor="middle" fill="var(--ink-2)">/org/api/chart, /org/api/people</text>
+    <text x="505" y="355" text-anchor="middle" fill="var(--ink-2)">checks session via api</text>
+
+    <rect x="650" y="160" width="150" height="110" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="725" y="187" text-anchor="middle" font-weight="600">plane-db (PostgreSQL)</text>
+    <text x="725" y="207" text-anchor="middle" fill="var(--ink-2)">110 Plane tables</text>
+    <text x="725" y="225" text-anchor="middle" fill="var(--accent)">+ custom_org_chart</text>
+    <text x="725" y="251" text-anchor="middle" fill="var(--ink-2)">redis · rabbitmq · minio</text>
+
+    <g stroke="var(--ink-2)" stroke-width="1.3" fill="none" marker-end="url(#arr)">
+      <path d="M150 189H203"/>
+      <path d="M355 170 C390 170, 390 55, 418 55"/>
+      <path d="M355 180 C390 180, 390 147, 418 147"/>
+      <path d="M355 195 C390 195, 390 239, 418 239"/>
+      <path d="M355 210 C390 210, 390 331, 418 331"/>
+      <path d="M590 239 C620 239, 620 215, 648 215"/>
+      <path d="M590 331 C620 331, 620 240, 648 240"/>
+      <path d="M590 320 C610 300, 600 260, 590 255" stroke-dasharray="3 3" marker-end="none"/>
+    </g>
+    <text x="640" y="310" font-size="11" fill="var(--muted)">org-api → api: /api/users/me/</text>
+    <text x="160" y="140" font-size="11" fill="var(--muted)">pages call /api/* and /org/api/*</text>
+    <text x="160" y="155" font-size="11" fill="var(--muted)">with the same cookie</text>
+  </g>
+</svg>
+<ol class="steps">
+  <li>A person signs in to Plane at <span class="path">/</span>. Plane sets its session cookie. Plane's compiled React bundle loads from the <code>web</code> container, whose <code>index.html</code> is a copy with one extra tag: <code>&lt;script src="/apps/launcher.js" defer&gt;</code>.</li>
+  <li><code>launcher.js</code> (the file <code>static/apps.js</code>) adds the 9-dot <span class="btn">Apps</span> button to Plane's top bar and the <b>Org chart</b> item to the sidebar. Choosing an app writes <code>#app=&lt;id&gt;</code> into the address and mounts the page in an <code>&lt;iframe&gt;</code> over Plane's page area, passing <code>?embed=1&amp;workspace=&lt;slug&gt;&amp;theme=&lt;light|dark&gt;</code>.</li>
+  <li>Each page is one static HTML file served straight from <code>plane-app/static/</code> by Caddy. Its script calls Plane's REST API (<code>/api/…</code>) with <code>credentials: 'same-origin'</code>, so the session cookie identifies the user; a 401 or 403 shows a "Sign in to Plane" link instead.</li>
+  <li>The page finds the workspace to use (the one in <code>?workspace=</code>, else the remembered one, else the first workspace that contains the project it needs, by identifier: <code>ATT</code>, <code>APR</code>, <code>LVE</code>, <code>OKR</code>) and reads the project's work items, states, labels, cycles, modules and comments.</li>
+  <li>Who reports to whom comes from <code>GET /org/api/chart?workspace=&lt;slug&gt;</code>. The <code>org-api</code> service forwards the cookie to Plane's <code>/api/users/me/</code> to identify the caller, checks <code>workspace_members</code> for membership, and reads <code>custom_org_chart</code>. Writes are allowed to workspace admins (role 20) only.</li>
+  <li>Every action a page offers (clock in, request leave, approve, log a check-in, …) is an ordinary API write: create a work item, change its state or assignee, post a comment. Open the same project in Plane and you see the same data.</li>
+</ol>
+
+<h3 id="jump-in">Jump in</h3>
+<div class="cards">
+  <a href="#features"><b>Feature inventory</b><span>Every feature of every app, in one table.</span></a>
+  <a href="#structure"><b>Project structure</b><span>Every file on disk and what it is for.</span></a>
+  <a href="#runtime"><b>Runtime architecture</b><span>Containers, volumes, routing, auth, permissions.</span></a>
+  <a href="#data-model"><b>Data model</b><span>How each concept maps onto Plane objects.</span></a>
+  <a href="#database"><b>Database structure</b><span>Plane's tables as used here, plus the custom table.</span></a>
+  <a href="#plane-api"><b>Plane API usage</b><span>Endpoints, pagination, quirks.</span></a>
+  <a href="#operations" data-aud="admin"><b>Operations</b><span>Run, stop, upgrade, back up, recreate.</span></a>
+  <a href="#seed" data-aud="admin"><b>Mock data &amp; seed</b><span>What seed.py creates and how to re-run it.</span></a>
+  <a href="#faq"><b>FAQ &amp; troubleshooting</b><span>The messages the pages show and what they mean.</span></a>
+  <a href="#upkeep"><b>Keeping this current</b><span>The rule and the checklist for every change.</span></a>
+</div>
+
+<h2 id="features" data-group="Start here">Feature inventory</h2>
+<p>Everything the project does, grouped by where it appears. "Data" says where the feature's information is stored or read from. Details for each app are in its own chapter.</p>
+
+<h3 id="features-platform">Platform and navigation</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Where</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td>Plane CE</td><td><span class="path">/</span></td><td>Unmodified Plane v1.5.0: workspaces, projects, work items, cycles, modules, pages, members. Everything below is layered on it.</td><td>Plane's PostgreSQL, Redis, RabbitMQ, MinIO volumes</td></tr>
+    <tr><td>9-dot <b>Apps</b> launcher</td><td>Right end of Plane's top bar</td><td>Popover "Apps · Opens inside Plane" with a 3-column grid: Org chart, Clock in / out, Attendance, Leave &amp; absence, Approvals, OKRs, Technical docs. Click opens the app inside Plane's page area; <kbd>⌘</kbd>/<kbd>Ctrl</kbd>/<kbd>Shift</kbd>-click or middle-click opens the full page. <kbd>Esc</kbd> or a click outside closes the popover. The current app's tile is shaded.</td><td><code>static/apps.js</code> (<code>APPS</code> list)</td></tr>
+    <tr><td>App panel (embed)</td><td>Plane's page area</td><td>An <code>&lt;iframe&gt;</code> covering the page area, sidebar and top bar left usable. The open app is in the URL hash <code>#app=&lt;id&gt;</code>, so Back/Forward and reload keep it; any Plane navigation (its router's <code>pushState</code>) closes it. The tab title becomes the app's label while open.</td><td>URL hash</td></tr>
+    <tr><td><b>Org chart</b> sidebar item</td><td>Plane's sidebar, before <b>Drafts</b></td><td>A clone of the Drafts item relabelled "Org chart" with the org-chart icon, in every sidebar Plane renders (narrow and wide); re-inserted whenever React re-renders; highlighted while the org app is open. Legacy hash <code>#org-chart</code> and legacy path <code>/org/sidebar.js</code> still work.</td><td>—</td></tr>
+    <tr><td>Embed mode</td><td>Every page, <code>?embed=1</code></td><td>Hides the page's own header, uses the full width, and makes same-origin links to Plane open in the top window (<code>target=_top</code>) so Plane never nests inside Plane.</td><td>—</td></tr>
+    <tr><td>Theme</td><td>Every page, <code>?theme=light|dark</code></td><td>Follows the system theme by default; the launcher passes Plane's current theme so the embedded page matches. (See <a href="#caveats">caveats</a>: the leave page accepts the parameter but has no CSS for it.)</td><td>—</td></tr>
+    <tr><td>Workspace selection</td><td>Every page, <code>?workspace=&lt;slug&gt;</code></td><td>Order of preference: the <code>workspace</code> parameter, the slug remembered in <code>localStorage["plane-apps.workspace"]</code>, then the first workspace whose projects include the identifier the page needs (<code>ATT</code>, <code>APR</code>, <code>LVE</code>, <code>OKR</code>). The org page simply takes the first (or remembered) workspace.</td><td><code>/api/users/me/workspaces/</code>, <code>/api/workspaces/&lt;slug&gt;/projects/</code></td></tr>
+    <tr><td>Sign-in gate</td><td>Every page</td><td>While loading, a card says "Loading…". A 401/403 from <code>/api/users/me/</code> turns it into a <a>Sign in to Plane</a> link; a missing project shows "No … project … is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you …"; missing states or labels show a configuration message.</td><td>Plane session cookie</td></tr>
+    <tr><td>Cross-links</td><td>Page headers (full-page mode) and every record</td><td>Header links between the apps and into Plane ("Attendance in Plane", "Approvals in Plane", …). Each record links to its work item at <code>/&lt;slug&gt;/browse/&lt;IDENT&gt;-&lt;n&gt;/</code>.</td><td>—</td></tr>
+    <tr><td>Technical docs</td><td><span class="path">/docs</span>, launcher tile <b>Technical docs</b></td><td>This module: paginated reader, chapter search, deep links, member/admin views, print mode (<code>?print=1</code>, <code>&amp;part=</code>), PDF exports under <span class="path">/docs/pdf/</span>.</td><td><code>static/docs.html</code>, <code>static/docs/*.pdf</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-org">Org chart (<span class="path">/org</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td>Visual chart centred on you</td><td>A tree of cards: the focused person, one manager above (<span class="btn">↑ View up</span> adds the next), one level of reports below (<span class="btn">↓ View down</span> adds the next). <span class="btn">Centre on me</span> resets. Clicking any card centres on that person. Each card shows name ("(you)" on yours), a role badge <span class="status">Executive</span> / <span class="status">Manager</span> / <span class="status">Individual contributor</span>, the job title, "N direct reports" or "no direct reports", and on ancestors "also manages N others". A status line reads "N levels up · N down" and "Centred on X · reports to Y" or "· top of the chart". The view is kept in the hash <code>#focus=&lt;user_id&gt;&amp;up=N&amp;down=N</code>.</td><td><code>GET /org/api/chart</code></td></tr>
+    <tr><td><b>Everyone</b> table</td><td>Person (a button that centres the chart), Role, Job title, Reports to, Reports (count), and an <span class="btn">Edit</span> button for admins.</td><td>same</td></tr>
+    <tr><td>Admin editing</td><td>Card <b>Add or change a person</b> (title becomes "Change X" or "Add a person to the chart"): Person (every workspace member, "(not in chart yet)" suffix), Reports to ("Nobody (top of the chart)" or any charted person), Role, Job title (optional). <span class="btn">Save</span> upserts; <span class="btn">Remove from chart</span> asks for confirmation and moves the person's reports up to their manager ("Removed. N report(s) moved up."). Non-admins see "Only workspace admins can change the org chart."</td><td><code>POST /org/api/people</code>, <code>DELETE /org/api/people/&lt;id&gt;</code></td></tr>
+    <tr><td>Validation (server)</td><td>UUIDs required; role must be one of three; title trimmed to 255; "Someone cannot report to themselves"; person must be a workspace member; manager must already be in the chart; "That would create a reporting loop"; writes require a same-origin <code>Origin</code> header.</td><td><code>org/server.py</code></td></tr>
+    <tr><td>Not in the chart</td><td>"You are not in the org chart yet; showing it from the top. A workspace admin can add you below."</td><td>—</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-clock">Clock in / out (<span class="path">/clock</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td><b>You</b> card</td><td>Status dot and text: "Clocked in" since …, "Clocked out" at …, or "Not clocked in yet". <span class="btn">Clock in</span> is disabled while a shift is open, <span class="btn">Clock out</span> while none is. Tiles: Department (from the Departments project; the deepest sub-department path, e.g. "Claims › Surveying"), Hours today (sum of today's shifts, open shift counted to now), Last clock in, Last clock out. A notice confirms "Clocked in at HH:MM · work item ATT-n." or "Clocked out at HH:MM · 8h 05m on ATT-n."</td><td>Attendance project <code>ATT</code> work items; Departments project <code>DEPT</code> assignees</td></tr>
+    <tr><td>Clock in</td><td>Creates a work item named "Shift · &lt;name&gt; · &lt;date&gt;" assigned to you, in the project's first <code>started</code>-group state (<b>In Progress</b>), with <code>start_date</code> = today and a description "Clocked in HH:MM via /clock." Refuses if you already have an open shift ("You are already clocked in (…)").</td><td><code>POST …/issues/</code></td></tr>
+    <tr><td>Clock out</td><td>Moves your open shift to the first <code>completed</code>-group state (<b>Done</b>), sets <code>target_date</code> = today and rewrites the description with both times. Plane sets <code>completed_at</code>, which is the clock-out time. Refuses if you are not clocked in.</td><td><code>PATCH …/issues/&lt;id&gt;/</code></td></tr>
+    <tr><td><b>Your shifts</b></td><td>The 30 most recent: Date, Clock in, Clock out ("still clocked in" for the open one), Hours, In Plane (link ATT-n). "No shifts yet." when empty.</td><td>same</td></tr>
+    <tr><td><b>Everyone's latest clock in and out</b></td><td>Every workspace member (bots excluded) plus anyone with shifts: Person, Department, Last clock in, Last clock out, Now (<span class="status ok">Clocked in</span>, <span class="status">Clocked out</span> or <span class="status">Never clocked</span>).</td><td><code>/members/</code> + shifts</td></tr>
+    <tr><td>Preconditions</td><td>The project needs one state in the <code>started</code> group and one in the <code>completed</code> group, else: "The Attendance project needs one state in the "started" group and one in the "completed" group."</td><td>states</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-attendance">Attendance analytics (<span class="path">/blank</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td>KPI tiles</td><td><b>People</b> (with "N assigned to a department"), <b>Flagged: no clock in or out for over a year</b> (count with ⚑ and the names, or "everyone has clocked within the year"), <b>Clocked in right now</b> (open shift started within the last 24 h), <b>Shifts recorded</b> (work items in Attendance).</td><td><code>ATT</code>, <code>DEPT</code>, members</td></tr>
+    <tr><td>Chart <b>Days since each person's last clock in or out</b></td><td>Horizontal bars, longest first, axis in days with a <b>1 year</b> threshold line (365 days). Over a year, or never clocked, is flagged red; "never" is an outlined bar across the full width; 0 days still draws a 3 px mark. Rows are keyboard-focusable with an <code>aria-label</code>; hover or focus shows a tooltip (last in, last out, department, status). Only flagged rows are value-labelled.</td><td>same</td></tr>
+    <tr><td>Table <b>Everyone, in detail</b></td><td>Person, Department, Last clock in, Last clock out, Days since, Status: "Within the last year", "Never clocked in", "Over a year · clocked in, never clocked out", "Over a year since last clock event".</td><td>same</td></tr>
+    <tr><td><span class="btn">Refresh</span></td><td>Reloads everything (header, full-page mode only).</td><td>—</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-leave">Leave &amp; absence (<span class="path">/leave</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td><b>Who is out</b></td><td>Tiles: "out today" (with names), "people away in the next 7 days", "requests waiting for a decision", "people in the company". A 14-day calendar (header "Next 14 days", today highlighted): approved leave as a solid cell, pending as a striped cell, weekends blank, the cell letter is the type's initial, the tooltip "Type · dates · status". "Nobody is away in the next two weeks." when empty.</td><td>Leave project <code>LVE</code></td></tr>
+    <tr><td><b>Your balance</b></td><td>One row per leave type: Allowance, Used (approved, working days in the current calendar year), Pending, Left (never below 0) with a meter that turns red when used + pending exceed the allowance. Line "X · title · Y approves your leave." or "Nobody is above you in the org chart, so your leave is approved automatically." Note "Working days in YYYY. Allowances come from the Leave &amp; absence project description in Plane; change them there."</td><td>project description, <code>custom_org_chart</code></td></tr>
+    <tr><td><b>Request leave</b></td><td>Type (the project's labels), First day, Last day (defaults today; last day snaps to first), Note. Info line "N working days (range) · goes to X for approval." Validation: "Pick the first and last day.", "The last day is before the first day.", "Those days are all weekend." <span class="btn">Request leave</span> creates the work item; notice "Requested as LVE-n, waiting on X." or "…, approved automatically."</td><td><code>POST …/issues/</code></td></tr>
+    <tr><td><b>Waiting for your approval</b></td><td>Requests assigned to you in Pending or In review: dates, days, requester, note, comment trail, <input> Optional note, <span class="btn">Approve</span> / <span class="btn">Reject</span>. Posts "✅ Approved by X." or "❌ Rejected by X." plus the note, then sets the state. One level only: the requester's direct manager.</td><td>comments, state</td></tr>
+    <tr><td><b>Your requests</b>, <b>All leave</b></td><td>Your own cards; a table of every request (#, Person, Type, Dates, Days, Status, Approver, "automatic" for auto-approved).</td><td>same</td></tr>
+    <tr><td>Preconditions</td><td>States in the <code>unstarted</code>, <code>completed</code> and <code>cancelled</code> groups, else "The Leave and absence project needs one state in each of the unstarted, completed and cancelled groups."</td><td>states</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-approvals">Approvals (<span class="path">/approvals</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td><b>You</b></td><td>"Name · Role", "Reports to: A → B → C" (or "Reports to nobody: top of the chart." / "Ask an admin to add you to the Org Chart project."), "Direct reports: …" or "No direct reports."</td><td><code>custom_org_chart</code></td></tr>
+    <tr><td><b>New request</b></td><td>Type (the project's labels), Title, Details. Preview "Goes to X, then Y (policy: 2 levels)." or "(policy: everyone up to the executive)" or "Nobody is above you in the org chart, so this would be approved automatically." <span class="btn">Submit request</span> creates "Type: Title" assigned to the first approver in <span class="status warn">pending</span>, or directly <span class="status ok">approved</span> with an auto-approval comment. Validation "Give the request a title."</td><td>Approvals project <code>APR</code></td></tr>
+    <tr><td>Approval policy</td><td>Read from the project's description as "Type = N" or "Type = all" pairs: how many levels up the requester's reporting line must approve. A type not in the policy means all levels. Current: Repair award = 2; Supplementary estimate = 2; Payout above authority = all; Expense = 1; Purchase = 2; Other = all.</td><td>project description</td></tr>
+    <tr><td><b>Waiting for your approval</b></td><td>Requests assigned to you in <span class="status warn">pending</span> or <span class="status info">in review</span>: a step strip "1. Name  2. Name …" (done / now / rejected), the comment trail, Optional note, <span class="btn">Approve</span> / <span class="btn">Reject</span>. Approve posts "✅ Approved by X (step i of n)." and either reassigns to the next approver with state In review or, at the last step, sets Approved. Reject posts "❌ Rejected by X (step i of n)." and sets Rejected.</td><td>comments, assignee, state</td></tr>
+    <tr><td><b>Your requests</b>, <b>All requests</b>, <b>Org chart</b></td><td>Your cards; a table (#, Request, Requested by, Type, Status, Waiting on); an indented tree of the reporting lines with role badges, you in bold.</td><td>same</td></tr>
+    <tr><td>Preconditions</td><td>States in the <code>unstarted</code>, <code>started</code>, <code>completed</code> and <code>cancelled</code> groups.</td><td>states</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-okrs">OKRs (<span class="path">/okrs</span>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Data</th></tr></thead>
+  <tbody>
+    <tr><td><b>Period</b> selector</td><td>One entry per cycle: "Name · type · dates · current|ended|status". Type is inferred from the dates: year, quarter, month, else custom. Default: the current quarter, else any current cycle, else the last. "% of the period elapsed" with a bar; ended periods note that Plane will not accept new work items. Kept in <code>#period=&lt;cycle_id&gt;</code>. "No period (work items outside any cycle)" appears when needed.</td><td>cycles of the OKRs project <code>OKR</code></td></tr>
+    <tr><td><b>New period</b></td><td>Type Quarter / Month / Year with Year, Quarter (Q1–Q4) or Month pickers and a preview. <span class="btn">Create period</span> creates the cycle; an identical one is selected instead ("… already exists; selected it."); an ended one is refused. Hidden from guests.</td><td><code>POST …/cycles/</code></td></tr>
+    <tr><td>KPI tiles</td><td>Objectives in this period (closed · dropped · key results), ● On track, ◆ At risk, ■ Off track, Average score by level, with the thresholds ("on track ≥ 0.7, at risk ≥ 0.4").</td><td>work items, comments, project description</td></tr>
+    <tr><td>Objective card</td><td>Level badge, title, RAG badge with %, state badge, OKR-n link; "Owner X · set by Y · department · period · aligned to “…”" (or "not aligned"); details; one row per key result: name, "start → target unit" ("· milestone" when equal, "· owned by Z"), progress bar, "now value unit · updated date" or "no check-ins yet", score %, state, the last three check-ins.</td><td>same</td></tr>
+    <tr><td>Check-in</td><td>Owner of the key result or of its objective, while both are open: value + optional note, <span class="btn">Log check-in</span>. Posts "📈 Check-in: value · note", rewrites the "Current: value (updated YYYY-MM-DD)" line in the key result's description, and moves KR and objective from Active/Draft to In progress.</td><td>comment + description + state</td></tr>
+    <tr><td>Manage an objective</td><td>Shown to a manager above the owner, or to the executive for their own and unowned objectives: <span class="btn">Add key result</span> (Key result, Start, Target, Unit, Owner; start must differ from target), <span class="btn">Close objective</span> (final score 0–1 per open KR, closing note; posts "🏁 Closed with score s" on each KR and the objective, objective score = average over all KRs), <span class="btn">Drop</span> ("🚫 Dropped · by X · why", objective and open KRs → Dropped). <span class="btn">Close KR</span> closes one key result with a prompted score.</td><td>comments + states</td></tr>
+    <tr><td><b>Your team</b> and <b>New objective</b></td><td>For managers and the executive: the reports' objectives grouped by owner. Form: Owner (you + direct reports), Level (allowed by the owner's position: executive → Company/Department/Individual, manager → Department/Individual, otherwise Individual), Aligned to (open objectives one level up, "Not aligned" / "Top level"), Department (a module; disabled for Company; defaults to the owner's module), Period (the selected one; disabled if ended), Objective, Details. Creates the work item in Active with the period's dates, adds it to the cycle and module. Warns if the owner is not a project member.</td><td><code>POST …/issues/</code>, <code>…/cycle-issues/</code>, <code>…/modules/</code></td></tr>
+    <tr><td><b>Company and departments</b></td><td>The alignment tree for the period (objectives aligned to a parent in another period are grouped under "aligned to “…”") and a table (Objective, Level, Owner, Department, Aligned to, KRs, Score, Status). Footer counts work items that are neither objectives nor key results.</td><td>same</td></tr>
+    <tr><td>Scoring</td><td>KR = (current − start) / (target − start), clamped 0..1 (decreasing targets work); objective = average of its non-dropped KRs; closed items use their final score. RAG: ≥ On track threshold → on track, ≥ At risk → at risk, else off track; thresholds "On track = 0.7; At risk = 0.4" come from the project description.</td><td>description, comments</td></tr>
+    <tr><td>Permissions</td><td>Project role 5 (guest) is read-only (no team card, no new period, no forms). Everyone else can act within the rules above. Not in the org chart → "You are not in the org chart yet, so there is no team view; your own objectives still work."</td><td><code>member_role</code> on the project</td></tr>
+    <tr><td>Preconditions</td><td>States in the <code>unstarted</code>, <code>started</code>, <code>completed</code> and <code>cancelled</code> groups, a label "Key result" and the three level labels, else "The OKRs project is missing: …".</td><td>states, labels</td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="features-backoffice">Back office</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Feature</th><th>Behaviour</th><th>Where</th></tr></thead>
+  <tbody>
+    <tr><td>org-api service</td><td>JSON API over the custom table: health, chart (people, members, can_edit, me), upsert, delete. Session check against Plane cached 30 s; admin-only writes; schema applied on every start.</td><td><code>org/server.py</code>, <code>org/schema.sql</code></td></tr>
+    <tr><td>Mock company seed</td><td>Idempotent script creating accounts, workspace, five projects, departments, org chart, requests, leave, OKRs and back-dated shifts; flags <code>--invite</code>, <code>--workspace-name</code>, <code>--workspace-slug</code>, <code>--shifts-only</code>, <code>--reset-passwords</code>.</td><td><code>mock/seed.py</code></td></tr>
+    <tr><td>Index patch</td><td>Copies Plane's <code>index.html</code> out of the frontend image and adds the launcher script tag; to run after every upgrade.</td><td><code>web/update-index.sh</code></td></tr>
+    <tr><td>Plane lifecycle</td><td>Install, start, stop, restart, upgrade, logs, backup via Plane's own script.</td><td><code>setup.sh</code></td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="structure" data-group="Architecture">Project structure</h2>
+<p>The project root is <code>~/test-plane-/plane-selfhost/</code>. Plane's installer puts everything it manages under <code>plane-app/</code>; the custom files live beside Plane's in the same folder so that one <code>docker compose</code> project and one bind-mounted <code>static/</code> directory serve all of it. There is no build step anywhere: every page is served as the file on disk. The git repository root is the parent folder, <code>~/test-plane-/</code>, which also holds <code>CLAUDE.md</code>, <code>.gitignore</code> and the Phase 1 PDFs; what stays out of the repository is listed under <a href="#ops-clone">Source control and a second computer</a>.</p>
+
+<h3 id="structure-tree">Every file</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Path</th><th>Kind</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>README.md</code></td><td><span class="tag custom">custom</span></td><td>Operator-facing summary of the install, the apps, the data modelling, the seed and the upgrade procedure.</td></tr>
+    <tr><td><code>setup.sh</code></td><td><span class="tag stock">stock</span></td><td>Plane's self-host CLI (746 lines): downloads the compose file and env from the release, generates secrets, and runs install / start / stop / restart / upgrade / logs / backup. Downloaded from the v1.5.0 release assets.</td></tr>
+    <tr><td><code>plane-app/docker-compose.yaml</code></td><td><span class="tag stock">stock</span> + <span class="tag custom">custom</span></td><td>Plane's compose file with three additions: the <code>web</code> index mount, the two <code>proxy</code> mounts (Caddyfile and <code>static/</code>) and the <code>org-api</code> service. Replaced by <code>setup.sh upgrade</code>: re-apply the additions afterwards.</td></tr>
+    <tr><td><code>plane-app/plane.env</code></td><td><span class="tag stock">stock</span></td><td>Environment for every service: domain, release, replicas, ports, database, Redis, RabbitMQ, MinIO keys, secret keys, rate limits. Contains secrets; never copy it into documentation and never commit it (ignored by <code>.gitignore</code>; <code>make-env.sh</code> recreates it).</td></tr>
+    <tr><td><code>plane-app/plane.env.example</code></td><td><span class="tag custom">custom</span></td><td>Committed copy of <code>plane.env</code> with the four generated secrets (<code>SECRET_KEY</code>, <code>LIVE_SERVER_SECRET_KEY</code>, <code>AWS_ACCESS_KEY_ID</code>, <code>AWS_SECRET_ACCESS_KEY</code>) replaced by <code>__PLACEHOLDERS__</code>. The database and RabbitMQ passwords are Plane's stock defaults and stay as they are.</td></tr>
+    <tr><td><code>plane-app/make-env.sh</code></td><td><span class="tag custom">custom</span></td><td>Writes <code>plane.env</code> from the example with fresh <code>openssl rand</code> values and refuses to overwrite an existing file. Run once on a new machine.</td></tr>
+    <tr><td><code>plane-app/Caddyfile</code></td><td><span class="tag custom">custom</span></td><td>Copy of the proxy image's Caddyfile plus the custom routes (<a href="#routing">Routing</a>). Mounted read-only over <code>/etc/caddy/Caddyfile</code> in the proxy container.</td></tr>
+    <tr><td><code>plane-app/static/apps.js</code></td><td><span class="tag custom">custom</span></td><td>The launcher and sidebar script, served as <span class="path">/apps/launcher.js</span>. Holds the <code>APPS</code> list that defines the tiles.</td></tr>
+    <tr><td><code>plane-app/static/org.html</code></td><td><span class="tag custom">custom</span></td><td>Org chart page (313 lines), <span class="path">/org</span>.</td></tr>
+    <tr><td><code>plane-app/static/clock.html</code></td><td><span class="tag custom">custom</span></td><td>Clock in / out page (339 lines), <span class="path">/clock</span>.</td></tr>
+    <tr><td><code>plane-app/static/blank.html</code></td><td><span class="tag custom">custom</span></td><td>Attendance analytics page (395 lines), <span class="path">/blank</span>. The file name is historical: it began as a blank route to prove the proxy could serve a page.</td></tr>
+    <tr><td><code>plane-app/static/leave.html</code></td><td><span class="tag custom">custom</span></td><td>Leave &amp; absence page (450 lines), <span class="path">/leave</span>.</td></tr>
+    <tr><td><code>plane-app/static/approvals.html</code></td><td><span class="tag custom">custom</span></td><td>Approvals page (425 lines), <span class="path">/approvals</span>.</td></tr>
+    <tr><td><code>plane-app/static/okrs.html</code></td><td><span class="tag custom">custom</span></td><td>OKRs page (714 lines), <span class="path">/okrs</span>.</td></tr>
+    <tr><td><code>plane-app/static/docs.html</code></td><td><span class="tag custom">custom</span></td><td>This technical documentation, <span class="path">/docs</span>.</td></tr>
+    <tr><td><code>plane-app/static/docs/*.pdf</code></td><td><span class="tag gen">generated</span></td><td>PDF exports of this document (whole and per part), served at <span class="path">/docs/pdf/&lt;file&gt;</span>. Regenerated by <code>export-pdf.sh</code>.</td></tr>
+    <tr><td><code>plane-app/static/docs/export-pdf.sh</code></td><td><span class="tag custom">custom</span></td><td>Renders <code>docs.html</code> to the PDFs with headless Chrome (<a href="#upkeep-pdf">how</a>).</td></tr>
+    <tr><td><code>plane-app/web/index.html</code></td><td><span class="tag gen">generated</span></td><td>Plane's <code>index.html</code> plus <code>&lt;script src="/apps/launcher.js" defer&gt;</code>, bind-mounted into the <code>web</code> container. Asset file names inside it change with every Plane release.</td></tr>
+    <tr><td><code>plane-app/web/index.html.orig</code></td><td><span class="tag gen">generated</span></td><td>The unmodified copy taken from the image, kept for diffing.</td></tr>
+    <tr><td><code>plane-app/web/update-index.sh</code></td><td><span class="tag custom">custom</span></td><td>Creates a container from <code>makeplane/plane-frontend:&lt;APP_RELEASE&gt;</code>, copies <code>/usr/share/caddy/html/index.html</code> out and inserts the script tag before <code>&lt;/head&gt;</code>. Fails loudly if the file has no <code>&lt;/head&gt;</code>.</td></tr>
+    <tr><td><code>plane-app/org/server.py</code></td><td><span class="tag custom">custom</span></td><td>The org-api service (335 lines): <code>ThreadingHTTPServer</code>, psycopg, no framework. Mounted read-only at <code>/app</code> in the <code>org-api</code> container.</td></tr>
+    <tr><td><code>plane-app/org/schema.sql</code></td><td><span class="tag custom">custom</span></td><td>DDL of <code>custom_org_chart</code>, idempotent (<code>CREATE TABLE IF NOT EXISTS</code>), executed by the service on every start.</td></tr>
+    <tr><td><code>plane-app/org/import_from_project.sql</code></td><td><span class="tag custom">custom</span></td><td>One-off SQL that copied the reporting lines from the earlier "Org Chart" project (identifier <code>ORG</code>) into the table. Kept for history; the ORG project is no longer used.</td></tr>
+    <tr><td><code>plane-app/mock/seed.py</code></td><td><span class="tag custom">custom</span></td><td>Mock company generator (1,174 lines, standard library only). Runs on the host against <span class="path">http://localhost</span> and, for back-dating and member management, inside the <code>api</code> container through <code>manage.py shell</code>.</td></tr>
+    <tr><td><code>plane-app/mock/mock-users.json</code></td><td><span class="tag gen">generated</span></td><td>Written by the seed: the mock accounts (name, email, user id, workspace role) and their one shared password. Sensitive: local use only, not committed to git.</td></tr>
+    <tr><td><code>plane-app/mock/seed-shifts.json</code></td><td><span class="tag gen">generated</span></td><td>The last generated shift list (slug, identifier, label, shifts), streamed into the api container to create the back-dated work items.</td></tr>
+    <tr><td><code>plane-app/archive/</code></td><td><span class="tag gen">generated</span></td><td>Where <code>setup.sh</code> keeps previous compose and env files on upgrade. Empty on a fresh install.</td></tr>
+    <tr><td><code>../CLAUDE.md</code> (repo root <code>~/test-plane-/</code>)</td><td><span class="tag custom">custom</span></td><td>Working rules for AI-assisted changes, including the rule that every change updates this document.</td></tr>
+    <tr><td><code>../.gitignore</code> (repo root)</td><td><span class="tag custom">custom</span></td><td>Keeps <code>plane.env</code>, <code>plane.env.bak</code>, <code>archive/</code>, <code>backup/</code>, <code>mock-users.json</code>, <code>seed-shifts.json</code>, <code>__pycache__/</code>, <code>.DS_Store</code>, the Claude local settings and the PDF zip bundle out of the repository.</td></tr>
+  </tbody>
+</table></div>
+<div class="callout note"><b>Note</b> Pages under <code>static/</code> are served straight from disk through a directory bind mount, so editing a page and reloading the browser is enough. A change to <code>Caddyfile</code> needs the <code>proxy</code> container recreated, a change to <code>org/server.py</code> the <code>org-api</code> container, and a change to <code>web/index.html</code> the <code>web</code> container (<a href="#operations">Operations</a>).</div>
+
+<h3 id="structure-page-anatomy">Anatomy of a page</h3>
+<p>All six app pages share one shape, so a reader who knows one can read the others:</p>
+<ol class="steps">
+  <li><b>Head</b>: a <code>&lt;style&gt;</code> block with the theme tokens (<code>--page</code>, <code>--surface</code>, <code>--ink</code>, <code>--ink-2</code>, <code>--muted</code>, <code>--line</code>, <code>--border</code>, <code>--accent</code>, plus <code>--good</code>, <code>--critical</code>, <code>--warn</code> where needed), a dark variant under <code>prefers-color-scheme: dark</code>, and forced variants <code>html[data-theme="light"]</code> / <code>html[data-theme="dark"]</code> for the launcher's <code>?theme=</code>. System font stack, 15 px base.</li>
+  <li><b>Body</b>: a <code>&lt;header&gt;</code> (title, "Signed in as …", nav links to the other apps and into Plane), then <code>&lt;main&gt;</code> with a <code>#gate</code> card ("Loading…", sign-in link or error) followed by the content cards, all <code>hidden</code> until data has loaded. <code>body.embed</code> hides the header.</li>
+  <li><b>Script, helpers</b>: <code>$</code>, <code>PARAMS</code>, <code>EMBED</code>, <code>WANTED_WORKSPACE</code>, the embed click handler, <code>orderWorkspaces</code> / <code>rememberWorkspace</code>, <code>asList</code> (list or <code>{results}</code>), <code>api()</code> (fetch with <code>credentials: 'same-origin'</code>, JSON in and out, throws <code>Error</code> with <code>.status</code>), <code>fetchAllIssues()</code> (cursor pagination, 100 per page, at most 100 pages).</li>
+  <li><b>Script, context</b>: <code>findContext()</code> locates the workspace and project by identifier; then one <code>loadAll()</code> that fetches members, org chart, labels, states and work items in parallel (<code>Promise.all</code>) and normalises them into plain objects.</li>
+  <li><b>Script, render and act</b>: pure render functions that rebuild the DOM from the normalised state (no templating library, <code>textContent</code> everywhere, HTML only built from escaped strings), action functions that call the API and then <code>reload()</code>, and <code>init()</code> that wires it all and shows the cards.</li>
+</ol>
+
+<h2 id="runtime" data-group="Architecture">Runtime architecture</h2>
+<p>Everything runs as one Docker Compose project named <code>plane-app</code> (the folder name), started with <code>./setup.sh start</code>. Fourteen services are defined; thirteen stay up, the <code>migrator</code> runs Plane's database migrations and exits.</p>
+
+<h3 id="runtime-services">Services</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Service</th><th>Image</th><th>Role</th><th>Custom?</th></tr></thead>
+  <tbody>
+    <tr><td><code>proxy</code></td><td><code>makeplane/plane-proxy:v1.5.0</code> (Caddy)</td><td>The only published ports: 80 and 443 (host mode). Routes every request (<a href="#routing">Routing</a>). Mounts <code>./Caddyfile</code> and <code>./static</code> read-only.</td><td>mounts</td></tr>
+    <tr><td><code>web</code></td><td><code>makeplane/plane-frontend:v1.5.0</code></td><td>Plane's React SPA, served by a Caddy inside the container on port 3000. Mounts <code>./web/index.html</code> over <code>/usr/share/caddy/html/index.html</code>.</td><td>mount</td></tr>
+    <tr><td><code>api</code></td><td><code>makeplane/plane-backend:v1.5.0</code></td><td>Plane's Django REST API on port 8000 (gunicorn, <code>GUNICORN_WORKERS=1</code>). All <code>/api/*</code>, <code>/auth/*</code>, <code>/static/*</code>.</td><td>no</td></tr>
+    <tr><td><code>worker</code>, <code>beat-worker</code></td><td>same backend image</td><td>Celery worker and scheduler (notifications, webhooks, exports) over RabbitMQ.</td><td>no</td></tr>
+    <tr><td><code>migrator</code></td><td>same backend image</td><td>Runs migrations on start, then exits (<code>restart: on-failure</code>).</td><td>no</td></tr>
+    <tr><td><code>space</code></td><td><code>makeplane/plane-space:v1.5.0</code></td><td>Public "Spaces" pages at <span class="path">/spaces/</span>.</td><td>no</td></tr>
+    <tr><td><code>admin</code></td><td><code>makeplane/plane-admin:v1.5.0</code></td><td>Instance admin ("God mode") at <span class="path">/god-mode/</span>.</td><td>no</td></tr>
+    <tr><td><code>live</code></td><td><code>makeplane/plane-live:v1.5.0</code></td><td>Real-time collaboration server for Plane's editor at <span class="path">/live/</span>.</td><td>no</td></tr>
+    <tr><td><code>plane-db</code></td><td><code>postgres:15.7-alpine</code></td><td>The one database, <code>plane</code>, user <code>plane</code>, <code>max_connections=1000</code>. Holds Plane's 110 tables and <code>custom_org_chart</code>.</td><td>one table</td></tr>
+    <tr><td><code>plane-redis</code></td><td><code>valkey/valkey:7.2.11-alpine</code></td><td>Cache and sessions store for the API.</td><td>no</td></tr>
+    <tr><td><code>plane-mq</code></td><td><code>rabbitmq:3.13.6-management-alpine</code></td><td>Celery broker, vhost <code>plane</code>.</td><td>no</td></tr>
+    <tr><td><code>plane-minio</code></td><td><code>docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z</code></td><td>S3-compatible file storage, bucket <code>uploads</code>, reachable through the proxy at <span class="path">/uploads/</span>.</td><td>no</td></tr>
+    <tr><td><code>org-api</code></td><td><code>makeplane/plane-backend:v1.5.0</code></td><td><b>Custom.</b> Runs <code>python -u /app/server.py</code> with <code>./org</code> mounted at <code>/app</code>; reuses Plane's backend image only for its psycopg. Env: the shared <code>db-env</code> block, <code>PLANE_API_URL=http://api:8000</code>, <code>PORT=8080</code>. Depends on <code>plane-db</code> and <code>api</code>; the proxy depends on it.</td><td><b>yes</b></td></tr>
+  </tbody>
+</table></div>
+<p>Named volumes: <code>pgdata</code>, <code>redisdata</code>, <code>uploads</code>, <code>rabbitmq_data</code>, <code>proxy_config</code>, <code>proxy_data</code>, and one <code>logs_*</code> volume each for api, worker, beat-worker and migrator. All project data survives container recreation; only a volume removal loses it.</p>
+
+<h3 id="runtime-request-flow">Request flow</h3>
+<ol class="steps">
+  <li>Every request hits Caddy on port 80 (<code>SITE_ADDRESS=:80</code>, <code>APP_DOMAIN=localhost</code>). Caddy matches the custom routes first, then Plane's own, then falls through to <code>reverse_proxy /* web:3000</code>, which serves the SPA for any unknown path (Plane's own 404 page).</li>
+  <li>The SPA's <code>index.html</code> loads <code>/apps/launcher.js</code> (<code>Cache-Control: no-cache</code>, so edits to <code>apps.js</code> show on reload). The script watches the DOM with a <code>MutationObserver</code> and inserts the launcher button and sidebar item whenever Plane re-renders.</li>
+  <li>Opening an app mounts an iframe whose <code>src</code> is the page plus <code>embed</code>, <code>workspace</code> and <code>theme</code> parameters. The iframe is same-origin, so the page's <code>fetch('/api/…', {credentials:'same-origin'})</code> carries Plane's cookies.</li>
+  <li><code>/api/*</code> goes to Django; <code>/org/api/*</code> goes to <code>org-api:8080</code>, which calls <code>http://api:8000/api/users/me/</code> with the forwarded <code>Cookie</code> and <code>Host</code> headers to learn who is calling (cached 30 s per cookie, at most 1,000 entries).</li>
+  <li>Both the API and <code>org-api</code> talk to the same PostgreSQL. The API owns its tables; <code>org-api</code> owns <code>custom_org_chart</code> and only reads <code>workspaces</code>, <code>users</code> and <code>workspace_members</code>.</li>
+</ol>
+
+<h3 id="runtime-auth">Authentication and permissions</h3>
+<ul>
+  <li><b>Identity</b> is Plane's: the session cookie set by <span class="path">/auth/sign-in/</span>. The pages never see a password. A page with no valid session shows the sign-in link; <code>org-api</code> answers <code>401 Sign in to Plane first</code>.</li>
+  <li><b>Workspace roles</b> (Plane): 20 admin, 15 member, 5 guest, in <code>workspace_members.role</code>. <code>org-api</code> requires membership to read and role 20 to write. The seed creates the mock admin as 20 and everyone else as 15; <code>--invite</code> defaults to 20.</li>
+  <li><b>Project roles</b> (Plane): <code>project_members.role</code>, exposed to the pages as <code>member_role</code> on the project detail. The OKRs page treats 5 (guest) as read-only; the other pages do not check it and rely on Plane refusing the write.</li>
+  <li><b>Business rules are client-side.</b> Who may approve, who may log a check-in, who may manage an objective is decided by the page from the org chart and only controls which buttons appear. Plane itself lets any project member edit any work item, so a user with API access could bypass the pages. This is accepted for an internal tool; the audit trail (comments with the actor's name and Plane's own activity log) is the control.</li>
+  <li><b>CSRF</b>: Plane's JSON API accepts the session cookie without a CSRF token for same-origin <code>fetch</code>; <code>org-api</code> rejects a <code>POST</code>/<code>DELETE</code> whose <code>Origin</code> host differs from the <code>Host</code> header. Plane's HTML auth forms do need the token (<code>/auth/get-csrf-token/</code>), which only the seed uses.</li>
+  <li><b>Rate limits</b> (<code>plane.env</code>): <code>AUTHENTICATION_RATE_LIMIT=10/minute</code> per IP on sign-in and sign-up (the seed paces itself to 9 per 62 s) and <code>API_KEY_RATE_LIMIT</code> for API-key calls (not used by the pages, which use the session).</li>
+</ul>
+
+<h3 id="runtime-env">Environment of note</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Variable</th><th>Value here</th><th>Used by</th></tr></thead>
+  <tbody>
+    <tr><td><code>APP_DOMAIN</code>, <code>WEB_URL</code>, <code>CORS_ALLOWED_ORIGINS</code></td><td><code>localhost</code>, <code>http://localhost</code></td><td>API, proxy. The seed's <code>BASE</code> defaults to the same and can be overridden with <code>PLANE_URL</code>.</td></tr>
+    <tr><td><code>APP_RELEASE</code></td><td><code>v1.5.0</code></td><td>Every Plane image tag; <code>update-index.sh</code> reads it to pick the frontend image.</td></tr>
+    <tr><td><code>SITE_ADDRESS</code>, <code>LISTEN_HTTP_PORT</code>, <code>LISTEN_HTTPS_PORT</code></td><td><code>:80</code>, 80, 443</td><td>Caddy. No TLS is configured (<code>CERT_EMAIL</code> empty).</td></tr>
+    <tr><td><code>FILE_SIZE_LIMIT</code></td><td>5242880</td><td>Caddy request body limit (5 MB) and the API upload limit.</td></tr>
+    <tr><td><code>PGHOST</code>, <code>PGDATABASE</code>, <code>POSTGRES_USER</code>, <code>POSTGRES_PASSWORD</code>, <code>POSTGRES_PORT</code></td><td><code>plane-db</code>, <code>plane</code>, <code>plane</code>, (secret), 5432</td><td>API, migrator, workers, <b>org-api</b> (it builds its DSN from these).</td></tr>
+    <tr><td><code>AWS_S3_*</code>, <code>USE_MINIO=1</code></td><td>bucket <code>uploads</code>, endpoint <code>http://plane-minio:9000</code></td><td>API file storage; the proxy routes <code>/uploads/*</code> to MinIO.</td></tr>
+    <tr><td><code>SECRET_KEY</code>, <code>LIVE_SERVER_SECRET_KEY</code></td><td>(secret)</td><td>Django and the live server.</td></tr>
+    <tr><td><code>GUNICORN_WORKERS</code></td><td>1</td><td>API concurrency; fine for a demo, raise for a team.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="routing" data-group="Architecture">Routing and the proxy</h2>
+<p><code>plane-app/Caddyfile</code> is the proxy image's own file with a block of custom routes inserted at the top of the <code>plane_proxy</code> snippet, so they match before Plane's catch-all. The <code>static</code> folder is mounted at <code>/srv/static</code>. Matchers are exact paths, so <span class="path">/clock</span>, <span class="path">/clock/</span> and <span class="path">/clock.html</span> all serve the same file, while <span class="path">/clockfoo</span> falls through to Plane.</p>
+<div class="wrap"><table>
+  <thead><tr><th>Order</th><th>Match</th><th>Handler</th><th>Serves</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>/org/api/*</code></td><td><code>reverse_proxy org-api:8080</code></td><td>The org chart API (<a href="#app-org">chapter</a>).</td></tr>
+    <tr><td>2</td><td><code>/apps/launcher.js</code>, <code>/org/sidebar.js</code></td><td><code>rewrite * /apps.js</code>, <code>header Cache-Control "no-cache"</code>, <code>file_server</code></td><td><code>static/apps.js</code>. The second path is the first version's name.</td></tr>
+    <tr><td>3</td><td><code>/org</code> <code>/org/</code> <code>/org.html</code></td><td>rewrite + <code>file_server</code></td><td><code>static/org.html</code></td></tr>
+    <tr><td>4</td><td><code>/clock</code> <code>/clock/</code> <code>/clock.html</code></td><td>rewrite + <code>file_server</code></td><td><code>static/clock.html</code></td></tr>
+    <tr><td>5</td><td><code>/approvals</code> …</td><td>rewrite + <code>file_server</code></td><td><code>static/approvals.html</code></td></tr>
+    <tr><td>6</td><td><code>/leave</code> …</td><td>rewrite + <code>file_server</code></td><td><code>static/leave.html</code></td></tr>
+    <tr><td>7</td><td><code>/okrs</code> …</td><td>rewrite + <code>file_server</code></td><td><code>static/okrs.html</code></td></tr>
+    <tr><td>8</td><td><code>/blank</code> …</td><td>rewrite + <code>file_server</code></td><td><code>static/blank.html</code></td></tr>
+    <tr><td>9</td><td><code>/docs</code> <code>/docs/</code> <code>/docs.html</code></td><td>rewrite + <code>file_server</code></td><td><code>static/docs.html</code> (this document)</td></tr>
+    <tr><td>10</td><td><code>/docs/pdf/*</code></td><td><code>handle_path</code>, root <code>/srv/static/docs</code>, <code>file_server</code></td><td>The PDF exports.</td></tr>
+    <tr><td>11</td><td><code>/spaces</code> → <code>/spaces/</code>; <code>/spaces/*</code></td><td>redirect; <code>reverse_proxy space:3000</code></td><td><span class="tag stock">stock</span></td></tr>
+    <tr><td>12</td><td><code>/god-mode</code> → <code>/god-mode/</code>; <code>/god-mode/*</code></td><td>redirect; <code>reverse_proxy admin:3000</code></td><td><span class="tag stock">stock</span></td></tr>
+    <tr><td>13</td><td><code>/live/*</code></td><td><code>reverse_proxy live:3000</code></td><td><span class="tag stock">stock</span></td></tr>
+    <tr><td>14</td><td><code>/api/*</code>, <code>/auth/*</code>, <code>/static/*</code></td><td><code>reverse_proxy api:8000</code></td><td><span class="tag stock">stock</span></td></tr>
+    <tr><td>15</td><td><code>/uploads/*</code>, <code>/uploads</code></td><td><code>reverse_proxy plane-minio:9000</code></td><td><span class="tag stock">stock</span> (<code>{$BUCKET_NAME}</code>)</td></tr>
+    <tr><td>16</td><td><code>/*</code></td><td><code>reverse_proxy web:3000</code></td><td><span class="tag stock">stock</span>: the SPA, including its 404 page for unknown paths.</td></tr>
+  </tbody>
+</table></div>
+<div class="callout warn"><b>Warning</b> A Plane workspace whose slug equals a custom route (<code>clock</code>, <code>org</code>, <code>docs</code>, …) would be shadowed by the route: <span class="path">/clock</span> itself would show the page, though <span class="path">/clock/projects/…</span> would still reach Plane. Avoid those slugs. The launcher's <code>NOT_WORKSPACES</code> list treats Plane's own top-level routes (<code>profile</code>, <code>god-mode</code>, <code>spaces</code>, <code>api</code>, …) as non-workspaces.</div>
+<p>Global options (stock): <code>max_header_size 25MB</code>, client IP from <code>X-Forwarded-For</code> / <code>X-Real-IP</code> with <code>TRUSTED_PROXIES=0.0.0.0/0</code>, request body limit from <code>FILE_SIZE_LIMIT</code>. After a Plane upgrade, diff this file against the new proxy image's <code>/etc/caddy/Caddyfile</code> and port any stock change.</p>
+
+<h2 id="launcher" data-group="Architecture">The app launcher (apps.js)</h2>
+<p>Plane's web app is a compiled bundle: neither its top bar nor its sidebar is configurable. <code>static/apps.js</code> therefore works from the outside, cloning Plane's own elements so that the additions inherit Plane's styling, and never touching Plane's nodes. It is an IIFE with no dependencies.</p>
+
+<h3 id="launcher-apps">The APPS list</h3>
+<p>One object per tile: <code>id</code> (used in the hash), <code>label</code>, <code>hint</code> (tooltip), <code>url</code>, <code>color</code> and a 16×16 SVG <code>icon</code> fragment. Adding an app is one line here plus a Caddy route for its page.</p>
+<div class="wrap"><table>
+  <thead><tr><th>id</th><th>Label</th><th>Hint</th><th>URL</th><th>Colour</th></tr></thead>
+  <tbody>
+    <tr><td><code>org</code></td><td>Org chart</td><td>Who reports to whom, from you up and down</td><td><code>/org</code></td><td><code>#6250d6</code></td></tr>
+    <tr><td><code>clock</code></td><td>Clock in / out</td><td>Start and end your shift</td><td><code>/clock</code></td><td><code>#2a78d6</code></td></tr>
+    <tr><td><code>attendance</code></td><td>Attendance</td><td>Who has not clocked in or out for too long</td><td><code>/blank</code></td><td><code>#0f8b8d</code></td></tr>
+    <tr><td><code>leave</code></td><td>Leave &amp; absence</td><td>Request time off, see who is away</td><td><code>/leave</code></td><td><code>#eda100</code></td></tr>
+    <tr><td><code>approvals</code></td><td>Approvals</td><td>Repair awards, estimates and spend waiting on you</td><td><code>/approvals</code></td><td><code>#1baf7a</code></td></tr>
+    <tr><td><code>okrs</code></td><td>OKRs</td><td>Company, team and personal targets</td><td><code>/okrs</code></td><td><code>#d03b3b</code></td></tr>
+    <tr><td><code>docs</code></td><td>Technical docs</td><td>How the apps are built, every feature and the data model</td><td><code>/docs</code></td><td><code>#52514e</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3 id="launcher-mechanics">How it works</h3>
+<ol class="steps">
+  <li><b>Workspace and theme.</b> On load it fetches <code>/api/users/me/workspaces/</code> and keeps the slugs. <code>currentSlug()</code> is the first path segment of Plane's URL if it is a known workspace and not one of Plane's own routes. <code>theme()</code> reads <code>&lt;html data-theme&gt;</code> ("dark" if it contains dark, "light" if light). <code>pageUrl(app)</code> builds <code>url?embed=1&amp;workspace=…&amp;theme=…</code>; for the docs tile it also passes <code>audience=admin</code> when the workspace list reports role 20. <code>standaloneUrl(app)</code> is the full-page link with only <code>workspace</code>.</li>
+  <li><b>The open app lives in the hash.</b> <code>appFromHash()</code> parses <code>#app=&lt;id&gt;</code> (and the legacy <code>#org-chart</code>). <code>open(app)</code> pushes the hash; <code>sync()</code> mounts or unmounts accordingly. <code>history.pushState</code> and <code>replaceState</code> are wrapped so that Plane's own router navigation triggers <code>sync()</code>, which closes the panel because the new URL has no app hash; <code>popstate</code> and <code>hashchange</code> are listened to as well.</li>
+  <li><b>Finding the page area.</b> <code>contentArea()</code> takes <code>#main-sidebar</code>'s parent row and picks the largest sibling (over 200×100 px) that is not the sidebar; the fallback walks <code>&lt;main&gt;</code> for the first tall child that is not the <code>desktop-header</code>. The panel is an absolutely positioned <code>div[data-custom-app-panel]</code> filling that element (made <code>position: relative</code> if static), background taken from the host, holding the iframe. Only the <code>src</code> changes when switching apps.</li>
+  <li><b>The 9-dot button.</b> <code>headerActions()</code> finds <code>.desktop-header</code> and its last <code>.desktop-header-actions</code> block; the button clones the class list of the first existing icon button there (so it matches Plane's theme), gets <code>aria-label="Apps"</code>, <code>aria-haspopup="menu"</code> and is inserted first. The popover is a <code>position: fixed</code> menu under the button (318 px wide, 3-column grid) using Plane's utility classes (<code>rounded-lg border border-subtle bg-surface-1 …</code>). Click outside or <kbd>Esc</kbd> closes it; the first tile receives focus.</li>
+  <li><b>The sidebar item.</b> Every <code>a[href$="/drafts/"]</code> without the marker is cloned; the text "Drafts" is replaced by "Org chart", the SVG by the org icon, active classes stripped, and the clone is inserted directly before Drafts (or before Drafts' wrapper when each item is wrapped). <code>ensureFor()</code> moves it back if React re-orders the list. Clicking it calls <code>open(APPS[0])</code>; <code>markActive()</code> sets <code>aria-current="page"</code> and bold while the org app is open.</li>
+  <li><b>Re-insertion.</b> <code>inject()</code> runs once at start and on every DOM mutation (<code>MutationObserver</code> on <code>document.body</code>, <code>childList + subtree</code>). It is idempotent: each addition is marked with a data attribute (<code>data-custom-org-chart</code>, <code>data-custom-app-panel</code>, <code>data-custom-app-launcher</code>, <code>data-custom-app-popover</code>) and re-created only when missing.</li>
+</ol>
+<div class="callout note"><b>Note</b> Plane has no route of its own for these pages; an unknown path renders Plane's 404 page without the sidebar. That is why the open app is a hash on whatever Plane URL the user is on, and why every page also works at its own address outside Plane. The anchors the script relies on (<code>.desktop-header</code>, <code>.desktop-header-actions</code>, <code>#main-sidebar</code>, the Drafts link) are Plane v1.5.0 DOM details: check them after every upgrade.</div>
+
+<h2 id="app-org" data-group="Apps">Org chart and org-api</h2>
+<p>The reporting hierarchy is the one thing Plane cannot model, so it is a custom table read and written through a tiny sidecar. Every other app depends on it: approvals walk it upward for the approval chain, leave uses the direct manager, OKRs use it for who may set and manage objectives, and the clock and attendance pages show the department from the separate Departments project.</p>
+
+<h3 id="org-page">The page (<code>static/org.html</code>)</h3>
+<ul>
+  <li><b>Context.</b> <code>GET /api/users/me/</code> for the signed-in user, then the first workspace from <code>/api/users/me/workspaces/</code> (preferring <code>?workspace=</code> or the remembered slug). Then <code>GET /org/api/chart?workspace=&lt;slug&gt;</code>.</li>
+  <li><b>State.</b> <code>people</code> (Map user_id → row with <code>children</code>), <code>memberNames</code>, <code>focus</code>, <code>up</code>, <code>down</code>. The hash <code>#focus=&lt;id&gt;&amp;up=1&amp;down=1</code> is written on every change and read on load, so a chart view is a shareable link.</li>
+  <li><b>Chart rendering.</b> <code>managersAbove(focus)</code> (nearest first, loop-safe) is cut to <code>up</code> entries and reversed; each ancestor becomes a nested <code>&lt;li&gt;</code> with one child, the focus person's subtree is appended with <code>subtree(f, down)</code>. Connectors are pure CSS (<code>.tree li::before/::after</code>). Buttons are disabled at the limits: <span class="btn">↑ View up</span> when all ancestors are shown, <span class="btn">↓ View down</span> at <code>depthBelow(f)</code>, <span class="btn">Centre on me</span> when already centred with 1 up / 1 down.</li>
+  <li><b>Admin form.</b> Shown when <code>chart.can_edit</code>. <span class="btn">Save</span> posts <code>{user_id, manager_user_id|null, role, title|null}</code>; <span class="btn">Remove from chart</span> uses <code>confirm()</code> and then <code>DELETE</code>. Both reload the chart and show "Saved." / "Removed. N report(s) moved up." or the server's error text.</li>
+  <li><b>Errors.</b> 401/403 → sign-in link. A 502 or any 5xx adds "(is the org-api service running?)".</li>
+</ul>
+
+<h3 id="org-api">The service (<code>org/server.py</code>)</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Endpoint</th><th>Auth</th><th>Response</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET /org/api/health</code></td><td>none</td><td><code>{"ok": true}</code></td></tr>
+    <tr><td><code>GET /org/api/chart?workspace=&lt;slug&gt;</code></td><td>member of the workspace</td><td><code>{workspace: {id, slug, name}, can_edit, me, people: [{user_id, manager_user_id, role, title, updated_at, display_name, first_name, last_name}], members: [{user_id, display_name, first_name, last_name, workspace_role}]}</code>. <code>members</code> excludes bots and inactive members; <code>people</code> is ordered by display name.</td></tr>
+    <tr><td><code>POST /org/api/people?workspace=&lt;slug&gt;</code></td><td>admin (role 20), same origin</td><td>Upsert on <code>(workspace_id, user_id)</code>; returns <code>{person: row}</code>. 400 on validation, 403 otherwise.</td></tr>
+    <tr><td><code>DELETE /org/api/people/&lt;user_id&gt;?workspace=&lt;slug&gt;</code></td><td>admin, same origin</td><td>Moves the person's reports to the person's manager, deletes the row; returns <code>{removed, reports_moved}</code>. 404 if not in the chart.</td></tr>
+    <tr><td>anything else, <code>PUT</code>, <code>PATCH</code></td><td>—</td><td>404 / 405</td></tr>
+  </tbody>
+</table></div>
+<ul>
+  <li><b>Identifying the caller.</b> <code>plane_user(cookie, host)</code> forwards the request's <code>Cookie</code> and <code>Host</code> to <code>PLANE_API_URL/api/users/me/</code>; 401/403 means anonymous; other errors become a 502 "Could not reach Plane to verify your session". Results are cached for <code>AUTH_CACHE_SECONDS = 30</code> per cookie string.</li>
+  <li><b>Workspace.</b> <code>?workspace=</code> defaults to <code>departments</code> when absent (the slug of the first mock workspace, see <a href="#caveats">caveats</a>). Unknown slug → 404, non-member → 403 "You are not a member of the … workspace".</li>
+  <li><b>Request hygiene.</b> HTTP/1.1 keep-alive; the body is always consumed before answering (the proxy reuses upstream connections); chunked bodies → 411; bodies over 64 KiB → 413. <code>Cache-Control: no-store</code> on every response. UUIDs and datetimes are serialised to strings.</li>
+  <li><b>Start-up.</b> Applies <code>schema.sql</code>, retrying up to 30 times at 2 s while Postgres starts, then listens on <code>0.0.0.0:8080</code> with a threaded server. Logs to stdout (<code>docker compose logs org-api</code>).</li>
+</ul>
+
+<h2 id="app-clock" data-group="Apps">Clock in / out</h2>
+<p>A shift is one work item in the <b>Attendance</b> project (<code>ATT</code>), assigned to the person. The item's <code>created_at</code> is the clock-in and Plane's <code>completed_at</code>, set when the item enters a <code>completed</code>-group state, is the clock-out. No custom storage is involved, so Plane's own list, grouped by assignee, is a per-person timesheet.</p>
+<h3 id="clock-flow">How a shift moves</h3>
+<ol class="steps">
+  <li><span class="btn">Clock in</span>: the page re-reads your shifts (<code>…/issues/?assignees=&lt;me&gt;</code>) to make sure none is open, then <code>POST …/issues/</code> with <code>name</code> "Shift · Name · Mon 01 Dec 2026", <code>assignee_ids: [me]</code>, <code>state_id</code> = first <code>started</code> state (<b>In Progress</b>), <code>start_date</code> = today, <code>description_html</code> "Clocked in HH:MM via /clock.".</li>
+  <li>While open: status "Clocked in since …", the shift row says "still clocked in", Hours today counts it to now, the team table shows <span class="status ok">Clocked in</span>.</li>
+  <li><span class="btn">Clock out</span>: <code>PATCH …/issues/&lt;id&gt;/</code> with <code>state_id</code> = first <code>completed</code> state (<b>Done</b>), <code>target_date</code> = today and the description rewritten with both times. Plane stamps <code>completed_at</code>.</li>
+  <li>Hours = <code>completed_at − created_at</code>, shown as "8h 05m". A shift that is not in the <code>started</code> group and has no <code>completed_at</code> (for example moved to Cancelled in Plane) shows "—" and is not open.</li>
+</ol>
+<h3 id="clock-reading">What the page reads</h3>
+<ul>
+  <li><code>GET …/projects/&lt;ATT&gt;/issues/?per_page=100&amp;cursor=…&amp;order_by=-created_at</code>, all pages. Fields used: <code>id</code>, <code>name</code>, <code>sequence_id</code>, <code>created_at</code>, <code>completed_at</code>, <code>state__group</code>, <code>assignee_ids</code> (first assignee is the person; <code>created_by</code> as fallback).</li>
+  <li><code>GET …/projects/&lt;ATT&gt;/states/</code>: picks the lowest-sequence state in the <code>started</code> and <code>completed</code> groups.</li>
+  <li><code>GET …/workspaces/&lt;slug&gt;/members/</code>: display names, bots excluded.</li>
+  <li><code>GET …/projects/&lt;DEPT&gt;/issues/</code>: builds a person → department-path index. A path is the chain of parents joined with " › "; when a person is assigned at several levels of one branch only the deepest path is kept.</li>
+</ul>
+<div class="callout note"><b>Note</b> Mock history is created by the seed through Plane's ORM, because the API refuses timestamps in the past; those items carry the label <code>mock-data</code>. Shifts created from the page are plain API writes and carry no label.</div>
+
+<h2 id="app-attendance" data-group="Apps">Attendance analytics</h2>
+<p>A read-only view over the same Attendance and Departments data as the clock page, answering one question: who has not clocked in or out for over a year. The constant <code>YEAR_DAYS = 365</code> is the threshold; "days since" is measured from the later of the person's last clock-in and last clock-out to now, in whole days.</p>
+<h3 id="attendance-rows">Row assembly</h3>
+<ol class="steps">
+  <li>In parallel: workspace members, the department index and every Attendance work item (<code>fetchAllIssues</code>, no filters).</li>
+  <li>Each item becomes a shift <code>{person, inAt: created_at, outAt: completed_at, open}</code> where <code>open</code> is "no <code>completed_at</code> and state group is <code>started</code>". <code>summarize()</code> keeps per person the latest in, latest out, latest open shift and a count.</li>
+  <li>The set of rows is the union of members and anyone with shifts (so a person who left the workspace but has history still appears, by id). <code>days</code> is null when there is no clock event at all; <code>flagged = days === null || days &gt; 365</code>; <code>clockedInNow</code> = an open shift started less than 24 h ago.</li>
+  <li>Rows sort by days descending (never-clocked first), then by name. The chart's axis maximum is the largest value (at least 365) scaled by 1.12 and rounded up to hundreds; gridlines every 100 or so.</li>
+</ol>
+<p>Accessibility is deliberate: each bar row is a focusable <code>role="img"</code> with a full sentence label, the tooltip opens on focus as well as hover, and the status column repeats in words what the colour says.</p>
+
+<h2 id="app-leave" data-group="Apps">Leave and absence</h2>
+<p>A leave request is one work item in the <b>Leave and absence</b> project (<code>LVE</code>): the label is the leave type, <code>start_date</code> and <code>target_date</code> are the first and last day off, the assignee is the manager it is waiting for, the decision is a comment and the state is <span class="status warn">Pending</span>, <span class="status ok">Approved</span> or <span class="status bad">Rejected</span>. Approval is always one level: the requester's direct manager from the org chart.</p>
+<h3 id="leave-flow">How a request moves</h3>
+<ol class="steps">
+  <li>The requester picks a type and dates. Working days are Monday to Friday between the two dates inclusive; the page refuses a range with none.</li>
+  <li><code>POST …/issues/</code>: <code>name</code> "Annual leave: 21–23 Dec 2026 (Carol Singh)", <code>label_ids</code> [type], <code>start_date</code>, <code>target_date</code>, <code>description_html</code> = the note plus an italic "Requested by X: N working day(s), range. Approver: Y." paragraph, <code>assignee_ids</code> [manager], <code>state_id</code> = first <code>unstarted</code> state. With no manager in the chart the item is created directly in the <code>completed</code> state with the comment "✅ Auto-approved: X has nobody above them in the org chart."</li>
+  <li>The manager sees it under <b>Waiting for your approval</b> (requests where <code>assignee_ids[0]</code> is them and the state key is <code>pending</code> or <code>in-review</code>). <span class="btn">Approve</span> posts "✅ Approved by Y. note" and patches the state to <code>completed</code>; <span class="btn">Reject</span> posts "❌ Rejected by Y. note" and patches to <code>cancelled</code>. The assignee is left as is, so "Approver" stays visible in the table.</li>
+</ol>
+<h3 id="leave-balances">Balances and the calendar</h3>
+<ul>
+  <li>Allowances are parsed from the project description with <code>/([A-Za-z][A-Za-z ]*?)\s*=\s*(\d+)/g</code>, keyed by lower-cased type name. Current description: "Annual leave = 22; Sick leave = 10; Unpaid leave = 30; Compassionate leave = 5; Training = 5" (working days per year). A type without an allowance shows "—" and no meter.</li>
+  <li>Used = working days of the requester's approved requests clipped to the current calendar year; Pending = the same for open requests; Left = max(0, allowance − used − pending). Types with an allowance sort first.</li>
+  <li>The 14-day calendar lists everyone with an approved or open request touching the next 14 days; a cell takes the first request covering that day. The seven-day "people away" tile counts distinct requesters with approved leave in the next 7 days; "out today" counts approved requests covering today.</li>
+  <li>Only items with both <code>start_date</code> and <code>target_date</code> count as leave; anything else in the project is ignored silently.</li>
+</ul>
+<div class="callout warn"><b>Warning</b> The leave page is the one page without the <code>html[data-theme]</code> CSS block, so when the launcher passes <code>?theme=dark</code> it follows the operating-system theme instead of Plane's (<a href="#caveats">caveats</a>).</div>
+
+<h2 id="app-approvals" data-group="Apps">Approvals</h2>
+<p>An approval request is one work item in the <b>Approvals</b> project (<code>APR</code>): the label is the request type, the assignee is whose approval it is waiting for, every decision is a comment, and the state is <span class="status warn">Pending</span>, <span class="status info">In review</span>, <span class="status ok">Approved</span> or <span class="status bad">Rejected</span> (Plane's five default states renamed by group; <b>Draft</b> stays unused). Unlike leave, approval can travel several levels up the reporting line.</p>
+<h3 id="approvals-policy">The policy</h3>
+<p>Read from the project's <code>description</code> (fetched separately with <code>GET …/projects/&lt;id&gt;/</code>, because the project list omits it) with <code>/([A-Za-z][A-Za-z ]*?)\s*=\s*(\d+|all)/g</code>. "all" means every manager up to the executive; a type absent from the policy also means all. Current text: "Policy, as levels up the reporting line: Repair award = 2; Supplementary estimate = 2; Payout above authority = all; Expense = 1; Purchase = 2; Other = all." Edit it in Plane's project settings and the page follows on reload.</p>
+<h3 id="approvals-flow">How a request moves</h3>
+<ol class="steps">
+  <li><code>chainFor(requester, type)</code> = <code>managersAbove(requester)</code> cut to the policy's level count. The form previews it.</li>
+  <li><span class="btn">Submit request</span> → <code>POST …/issues/</code>: <code>name</code> "Type: Title", <code>label_ids</code> [type], <code>description_html</code> = details + "Requested by X. Approval chain: A → B (policy: 2 level(s))." in italics, <code>assignee_ids</code> [first approver], <code>state_id</code> = <code>unstarted</code> state. Empty chain → created in <code>completed</code> with the "✅ Auto-approved" comment.</li>
+  <li>Approver <i>i</i> clicks <span class="btn">Approve</span>: comment "✅ Approved by X (step i of n). note", then <code>PATCH</code> with <code>{assignee_ids: [next], state_id: started}</code> if there is a next approver, else <code>{state_id: completed}</code>. <span class="btn">Reject</span>: comment "❌ Rejected by X (step i of n). note", <code>PATCH {state_id: cancelled}</code>. An approver outside the computed chain (because the org chart changed) is labelled "(outside the current chain)" in the comment.</li>
+  <li>The step strip is computed from the current chain: steps before the current assignee are <i>done</i>, the assignee's step is <i>now</i> (or <i>rejected</i>), and with an empty chain it says "no approver above the requester".</li>
+</ol>
+<p>Comments are only fetched for the requests shown as cards (your inbox and your own), one call per request, to keep the page light; the <b>All requests</b> table shows no trail. The <b>Org chart</b> card is the same tree as <span class="path">/org</span>, drawn as an indented list.</p>
+
+<h2 id="app-okrs" data-group="Apps">OKRs</h2>
+<p>The most involved mapping. In the <b>OKRs</b> project (<code>OKR</code>): an <b>objective</b> is a work item with a level label (<code>Company</code>, <code>Department</code>, <code>Individual</code>), its owner as assignee and, as <code>parent_id</code>, the objective it aligns to. A <b>key result</b> is a sub-work-item labelled <code>Key result</code> whose description holds the metric. A <b>period</b> is a cycle, a <b>department</b> is a module, <b>check-ins</b> and <b>closing scores</b> are comments. States: Draft, Active, In progress, Closed, Dropped.</p>
+<h3 id="okrs-formats">Text formats the page reads and writes</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Where</th><th>Format</th><th>Parsed with</th></tr></thead>
+  <tbody>
+    <tr><td>Key result description, paragraph 1</td><td><code>Start: 71 · Target: 95 · Unit: %</code></td><td><code>/Start:\s*(-?\d+(?:\.\d+)?)/</code>, <code>/Target:…/</code>, <code>/Unit:\s*([^·\n]+?)\s*(?:·|$)/</code></td></tr>
+    <tr><td>Key result description, paragraph 2</td><td><code>Current: 84 (updated 2026-12-01)</code></td><td><code>/Current:\s*(-?\d+(?:\.\d+)?)(?:\s*\(updated\s+(\d{4}-\d{2}-\d{2})\))?/</code>; rewritten on every check-in; remaining paragraphs are the note</td></tr>
+    <tr><td>Check-in comment</td><td><code>📈 Check-in: 84 · note</code></td><td><code>/Check-in:\s*(-?\d+(?:\.\d+)?)(?:\s*·\s*([\s\S]*))?/</code>; the latest comment wins over the description</td></tr>
+    <tr><td>Closing comment</td><td><code>🏁 Closed with score 0.8 · by X · note</code></td><td><code>/Closed with score\s*(0?\.\d+|1(?:\.0+)?|0|1)/</code></td></tr>
+    <tr><td>Drop comment</td><td><code>🚫 Dropped · by X · why</code></td><td>not parsed; the state carries the meaning</td></tr>
+    <tr><td>Project description</td><td><code>On track = 0.7; At risk = 0.4</code></td><td><code>/On track\s*=\s*(0?\.\d+|1(?:\.0)?)/i</code>, <code>/At risk\s*=…/i</code>; defaults 0.7 and 0.4</td></tr>
+    <tr><td>Cycle dates</td><td>first to last day of a year, quarter or month</td><td><code>periodOf()</code>: same year, day 1 to last day; Jan–Dec = year, Jan/Apr/Jul/Oct + 2 = quarter, same month = month, else custom</td></tr>
+    <tr><td>Objective description</td><td>details + "<i>Level objective, set by X for Y. Period: P. Aligned to: Z.</i>"</td><td>paragraphs matching <code>/objective, set by/i</code> are hidden from the card</td></tr>
+  </tbody>
+</table></div>
+<h3 id="okrs-rules">Rules</h3>
+<ul>
+  <li><b>Classification.</b> A work item with a level label is an objective; one with the Key result label and a parent is a key result; anything else is counted and ignored ("N work item(s) … are neither objectives nor key results and are ignored.").</li>
+  <li><b>Period filter.</b> <code>inPeriod(x)</code> compares <code>cycle_id</code> to the selected cycle; with no cycle selected it shows items outside any cycle. Objectives of other periods still appear as "aligned to" context lines in the tree.</li>
+  <li><b>Who may do what</b>: <code>canWrite</code> = project role ≠ 5. <code>canManage(o)</code> = canWrite and (I am above the owner in the chart, or I own it and am the executive, or it has no owner and I am the executive). <code>canCheckIn(kr)</code> = canWrite and (I own the KR or its objective). <code>directReports()</code> and <code>isExecutive()</code> (in the chart with nobody above) come from the org chart.</li>
+  <li><b>Creating an objective</b>: <code>POST …/issues/</code> with name, <code>assignee_ids</code> [owner], <code>label_ids</code> [level], <code>parent_id</code>, <code>state_id</code> Active, <code>start_date</code>/<code>target_date</code> = the period's dates, description; then <code>POST …/cycles/&lt;id&gt;/cycle-issues/ {issues:[id]}</code>; then, unless Company level, <code>POST …/issues/&lt;id&gt;/modules/ {modules:[m], removed_modules:[]}</code>. If Plane drops the assignee because the owner is not a project member, the page warns.</li>
+  <li><b>Adding a KR</b>: same pattern, <code>parent_id</code> = objective, label Key result, description from <code>krDescriptionHtml(start, target, unit, start, today, '')</code>, inheriting the objective's cycle and modules. Start must differ from target ("a milestone needs a different start, e.g. 0 → 1").</li>
+  <li><b>Check-in</b>: comment, then <code>PATCH</code> the KR's <code>description_html</code> (and <code>state_id</code> In progress if Active/Draft), then the objective's state to In progress if Active/Draft.</li>
+  <li><b>Closing</b>: every open KR needs a score 0–1; each gets a 🏁 comment and Closed; the objective's final score is the mean over the scores just given plus the KRs already closed; one 🏁 comment on the objective and Closed. <b>Dropping</b>: 🚫 comment, objective Dropped, every open KR Dropped.</li>
+  <li><b>Periods</b>: Plane's UI refuses overlapping cycles, the API does not, so a quarter inside a year is created from this page. Plane refuses to add work items to a cycle whose end date has passed, so the page disables <span class="btn">Create objective</span> for ended periods and refuses to create a period that has already ended; check-ins and closing still work there.</li>
+</ul>
+<h3 id="okrs-score">Score and RAG</h3>
+<pre><code>krScore   = closed ? finalScore : clamp((current − start) / (target − start), 0, 1)
+            (target == start → 1 if current == target else 0; no current → 0)
+objScore  = closed ? finalScore : mean(krScore of KRs not Dropped)   // null without KRs
+rag(s)    = s ≥ onTrack ? "● On track" : s ≥ atRisk ? "◆ At risk" : "■ Off track"
+KPI "Average score by level" = mean of objScore per level label</code></pre>
+
+<h2 id="data-model" data-group="Data">Data model</h2>
+<p>Plane CE has no org chart, time tracking, leave, approvals or OKRs, so each concept is expressed with what Plane does have. The rules are deliberately uniform: <b>a thing is a work item, its kind is a label, who it waits for is the assignee, where it is in its life is the state (chosen by state group, not by name), a decision or measurement is a comment, and configuration lives in the project description.</b></p>
+<h3 id="data-mapping">Concept to Plane object</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Concept</th><th>Plane object</th><th>Project</th><th>Key fields</th></tr></thead>
+  <tbody>
+    <tr><td>Company</td><td>Workspace</td><td>—</td><td><code>slug</code> (<code>northwind-claims</code>), <code>name</code></td></tr>
+    <tr><td>Employee</td><td>Workspace member (user)</td><td>—</td><td><code>users.id</code>, <code>display_name</code>; <code>workspace_members.role</code> 20/15/5</td></tr>
+    <tr><td>Department, sub-department</td><td>Work item, sub-work-item</td><td><code>DEPT</code> Departments</td><td><code>parent_id</code> = department above; assignees = the people in it</td></tr>
+    <tr><td>Reporting line, role, job title</td><td><b>Custom table</b> <code>custom_org_chart</code></td><td>—</td><td><code>user_id</code>, <code>manager_user_id</code>, <code>role</code>, <code>title</code>, per <code>workspace_id</code></td></tr>
+    <tr><td>Shift</td><td>Work item</td><td><code>ATT</code> Attendance</td><td>assignee = person; <code>created_at</code> = in; <code>completed_at</code> = out; state In Progress → Done; <code>start_date</code>/<code>target_date</code> repeat the dates; label <code>mock-data</code> on seeded shifts</td></tr>
+    <tr><td>Approval request</td><td>Work item</td><td><code>APR</code> Approvals</td><td>label = type; assignee = current approver; state Pending / In review / Approved / Rejected; comments = decisions; description = details + chain</td></tr>
+    <tr><td>Approval policy</td><td>Project description</td><td><code>APR</code></td><td>"Type = N|all" pairs</td></tr>
+    <tr><td>Leave request</td><td>Work item</td><td><code>LVE</code> Leave and absence</td><td>label = leave type; <code>start_date</code>/<code>target_date</code> = days off; assignee = manager; state Pending / Approved / Rejected; comment = decision</td></tr>
+    <tr><td>Leave allowance</td><td>Project description</td><td><code>LVE</code></td><td>"Type = N" pairs, working days per year</td></tr>
+    <tr><td>Objective</td><td>Work item</td><td><code>OKR</code> OKRs</td><td>label = level; assignee = owner; <code>parent_id</code> = aligned-to objective; cycle = period; module = department; states Draft / Active / In progress / Closed / Dropped</td></tr>
+    <tr><td>Key result</td><td>Sub-work-item</td><td><code>OKR</code></td><td>label <code>Key result</code>; <code>parent_id</code> = objective; description = Start/Target/Unit/Current; assignee = KR owner</td></tr>
+    <tr><td>Check-in, closing score, drop</td><td>Comment</td><td><code>OKR</code></td><td>📈 / 🏁 / 🚫 text formats (<a href="#okrs-formats">formats</a>)</td></tr>
+    <tr><td>Period</td><td>Cycle</td><td><code>OKR</code></td><td><code>start_date</code>, <code>end_date</code>; kind inferred from the dates</td></tr>
+    <tr><td>Department (for OKRs)</td><td>Module</td><td><code>OKR</code></td><td><code>name</code>, <code>lead_id</code>, <code>member_ids</code></td></tr>
+    <tr><td>RAG thresholds</td><td>Project description</td><td><code>OKR</code></td><td>"On track = 0.7; At risk = 0.4"</td></tr>
+  </tbody>
+</table></div>
+<h3 id="data-states">States by group</h3>
+<p>Pages never look states up by name. They sort a project's states by <code>sequence</code> and take the first in each <b>group</b>; the seed renames those first states so the lifecycle reads naturally in Plane's UI. Plane v1.5 also adds a <b>Triage</b> state (group <code>triage</code>) to new projects, which the pages ignore.</p>
+<div class="wrap"><table>
+  <thead><tr><th>Group</th><th>Attendance</th><th>Approvals</th><th>Leave and absence</th><th>OKRs</th><th>Page key</th></tr></thead>
+  <tbody>
+    <tr><td><code>backlog</code></td><td>Backlog</td><td>Draft</td><td>Draft</td><td>Draft</td><td><code>draft</code></td></tr>
+    <tr><td><code>unstarted</code></td><td>Todo</td><td><b>Pending</b> (default)</td><td><b>Pending</b> (default)</td><td><b>Active</b> (default)</td><td><code>pending</code> / <code>active</code></td></tr>
+    <tr><td><code>started</code></td><td><b>In Progress</b> = clocked in</td><td>In review</td><td>In review (unused)</td><td>In progress</td><td><code>in-review</code> / <code>in-progress</code></td></tr>
+    <tr><td><code>completed</code></td><td><b>Done</b> = clocked out</td><td>Approved</td><td>Approved</td><td>Closed</td><td><code>approved</code> / <code>closed</code></td></tr>
+    <tr><td><code>cancelled</code></td><td>Cancelled</td><td>Rejected</td><td>Rejected</td><td>Dropped</td><td><code>rejected</code> / <code>dropped</code></td></tr>
+  </tbody>
+</table></div>
+<h3 id="data-labels">Labels</h3>
+<ul>
+  <li><code>APR</code>: Repair award, Supplementary estimate, Payout above authority, Expense, Purchase, Other (the request types; the form offers exactly the project's labels).</li>
+  <li><code>LVE</code>: Annual leave, Sick leave, Unpaid leave, Compassionate leave, Training.</li>
+  <li><code>OKR</code>: Company, Department, Individual (levels) and Key result.</li>
+  <li><code>ATT</code>: mock-data (seeded shifts only).</li>
+  <li><code>DEPT</code>: none used (the live project still carries Plane's sample labels <code>admin</code> and <code>concepts</code>, see <a href="#caveats">caveats</a>).</li>
+</ul>
+<h3 id="data-conventions">Conventions every page follows</h3>
+<ul>
+  <li>The <b>first assignee</b> is the person a record is about or waiting for; pages write exactly one assignee.</li>
+  <li><b>Comments</b> are append-only and self-describing ("✅ Approved by X (step 1 of 2).", "📈 Check-in: 84 · note"): the trail is readable in Plane without the pages.</li>
+  <li><b>Descriptions</b> are written as HTML paragraphs; the first paragraph is the human text, an italic paragraph carries the derived facts ("Requested by …", "… objective, set by …"). Pages parse paragraphs with <code>DOMParser</code>, never with regex over raw HTML, and hide the derived paragraph in their own cards.</li>
+  <li><b>Names</b> of created items are informative and unique enough for the seed's idempotency: "Shift · Name · Date", "Type: Title", "Type: range (Name)", objective titles, KR titles under their parent.</li>
+  <li><b>Identity</b> of a project is its <code>identifier</code> (<code>DEPT</code>, <code>ATT</code>, <code>APR</code>, <code>LVE</code>, <code>OKR</code>), never its name or id, so the same pages work for any company name.</li>
+</ul>
+
+<h2 id="database" data-group="Data">Database structure</h2>
+<p>One PostgreSQL 15 database, <code>plane</code>, in the <code>pgdata</code> volume. On this install the <code>public</code> schema holds <b>111 tables</b>: Plane's own 110 (managed by Django migrations, never edited by this project) and <code>custom_org_chart</code>. Plane uses UUID primary keys, <code>created_at</code> / <code>updated_at</code> / <code>created_by_id</code> / <code>updated_by_id</code> on every table, <b>soft deletes</b> via <code>deleted_at</code> (always filter <code>deleted_at IS NULL</code>), and a <code>workspace_id</code> and <code>project_id</code> on every project-scoped row.</p>
+<h3 id="db-custom">The custom table</h3>
+<pre><code>CREATE TABLE IF NOT EXISTS custom_org_chart (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id    uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id         uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    manager_user_id uuid REFERENCES users (id) ON DELETE SET NULL,
+    role            text NOT NULL CHECK (role IN ('executive', 'manager', 'individual_contributor')),
+    title           text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT custom_org_chart_person_unique UNIQUE (workspace_id, user_id),
+    CONSTRAINT custom_org_chart_not_self CHECK (manager_user_id IS DISTINCT FROM user_id)
+);
+CREATE INDEX IF NOT EXISTS custom_org_chart_manager_idx ON custom_org_chart (workspace_id, manager_user_id);</code></pre>
+<ul>
+  <li>One row per person per workspace. An executive has <code>manager_user_id NULL</code>; any number of manager levels may sit between an executive and an individual contributor. Loops are prevented by the service, not the schema.</li>
+  <li>Deleting a Plane user cascades the row away and nulls them as manager elsewhere; deleting a workspace removes its chart. Plane's own deletes are soft, so in practice rows stay until a hard delete.</li>
+  <li>The table is outside Django: Plane's migrations never touch it, and <code>setup.sh upgrade</code> keeps it because it lives in the <code>pgdata</code> volume. <code>org-api</code> re-runs the DDL on every start, which is safe.</li>
+  <li>Live count on this install: 23 rows (13 in <code>northwind-claims</code>, 10 in the older <code>departments</code> workspace).</li>
+</ul>
+<svg class="diagram" viewBox="0 0 820 330" role="img" aria-label="Entity diagram: workspaces have workspace_members, projects and custom_org_chart rows; projects have states, labels, cycles, modules and issues; issues have issue_assignees, issue_labels, issue_comments, cycle_issues and module_issues; users are referenced by members, assignees, comments and the custom table.">
+  <g font-size="12" fill="var(--ink)" stroke="var(--line)">
+    <rect x="20" y="20" width="150" height="54" rx="8" fill="var(--surface)"/><text x="95" y="42" text-anchor="middle" font-weight="600" stroke="none">workspaces</text><text x="95" y="60" text-anchor="middle" fill="var(--ink-2)" stroke="none">id, slug, name</text>
+    <rect x="20" y="130" width="150" height="54" rx="8" fill="var(--surface)"/><text x="95" y="152" text-anchor="middle" font-weight="600" stroke="none">users</text><text x="95" y="170" text-anchor="middle" fill="var(--ink-2)" stroke="none">id, display_name, is_bot</text>
+    <rect x="20" y="240" width="150" height="68" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/><text x="95" y="262" text-anchor="middle" font-weight="600" stroke="none">custom_org_chart</text><text x="95" y="280" text-anchor="middle" fill="var(--ink-2)" stroke="none">workspace_id, user_id,</text><text x="95" y="296" text-anchor="middle" fill="var(--ink-2)" stroke="none">manager_user_id, role, title</text>
+    <rect x="230" y="20" width="150" height="54" rx="8" fill="var(--surface)"/><text x="305" y="42" text-anchor="middle" font-weight="600" stroke="none">workspace_members</text><text x="305" y="60" text-anchor="middle" fill="var(--ink-2)" stroke="none">member_id, role, is_active</text>
+    <rect x="230" y="130" width="150" height="54" rx="8" fill="var(--surface)"/><text x="305" y="152" text-anchor="middle" font-weight="600" stroke="none">projects</text><text x="305" y="170" text-anchor="middle" fill="var(--ink-2)" stroke="none">identifier, description</text>
+    <rect x="440" y="20" width="150" height="54" rx="8" fill="var(--surface)"/><text x="515" y="42" text-anchor="middle" font-weight="600" stroke="none">states</text><text x="515" y="60" text-anchor="middle" fill="var(--ink-2)" stroke="none">name, group, sequence</text>
+    <rect x="440" y="90" width="150" height="40" rx="8" fill="var(--surface)"/><text x="515" y="115" text-anchor="middle" font-weight="600" stroke="none">labels</text>
+    <rect x="440" y="146" width="150" height="40" rx="8" fill="var(--surface)"/><text x="515" y="171" text-anchor="middle" font-weight="600" stroke="none">cycles</text>
+    <rect x="440" y="202" width="150" height="40" rx="8" fill="var(--surface)"/><text x="515" y="227" text-anchor="middle" font-weight="600" stroke="none">modules</text>
+    <rect x="440" y="258" width="150" height="54" rx="8" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/><text x="515" y="280" text-anchor="middle" font-weight="600" stroke="none">issues (work items)</text><text x="515" y="298" text-anchor="middle" fill="var(--ink-2)" stroke="none">state_id, parent_id, dates</text>
+    <rect x="650" y="20" width="150" height="40" rx="8" fill="var(--surface)"/><text x="725" y="45" text-anchor="middle" font-weight="600" stroke="none">issue_assignees</text>
+    <rect x="650" y="76" width="150" height="40" rx="8" fill="var(--surface)"/><text x="725" y="101" text-anchor="middle" font-weight="600" stroke="none">issue_labels</text>
+    <rect x="650" y="132" width="150" height="40" rx="8" fill="var(--surface)"/><text x="725" y="157" text-anchor="middle" font-weight="600" stroke="none">cycle_issues</text>
+    <rect x="650" y="188" width="150" height="40" rx="8" fill="var(--surface)"/><text x="725" y="213" text-anchor="middle" font-weight="600" stroke="none">module_issues</text>
+    <rect x="650" y="258" width="150" height="54" rx="8" fill="var(--surface)"/><text x="725" y="280" text-anchor="middle" font-weight="600" stroke="none">issue_comments</text><text x="725" y="298" text-anchor="middle" fill="var(--ink-2)" stroke="none">comment_html, actor_id</text>
+    <g fill="none" stroke="var(--ink-2)" stroke-width="1.2">
+      <path d="M170 47H230"/><path d="M95 74V130"/><path d="M95 184V240"/><path d="M170 150C200 150,200 47,230 47"/>
+      <path d="M170 265C200 265,200 150,230 150"/>
+      <path d="M380 150C410 150,410 47,440 47"/><path d="M380 155C410 155,410 110,440 110"/><path d="M380 160C410 160,410 166,440 166"/><path d="M380 165C410 165,410 222,440 222"/><path d="M380 170C410 170,410 285,440 285"/>
+      <path d="M590 275C620 275,620 40,650 40"/><path d="M590 280C620 280,620 96,650 96"/><path d="M590 285C620 285,620 152,650 152"/><path d="M590 290C620 290,620 208,650 208"/><path d="M590 295H650"/>
+      <path d="M515 258V250C515 245,515 245,520 245L540 245C545 245,545 240,540 240" stroke-dasharray="3 3"/>
+    </g>
+    <text x="545" y="252" font-size="10" fill="var(--muted)" stroke="none">parent_id → issues</text>
+    <text x="178" y="120" font-size="10" fill="var(--muted)" stroke="none">member_id, assignee_id,</text><text x="178" y="132" font-size="10" fill="var(--muted)" stroke="none">actor_id → users</text>
+  </g>
+</svg>
+<h3 id="db-plane-tables">Plane tables the project depends on</h3>
+<p>Column lists are limited to what the pages, the seed or <code>org-api</code> actually read or write (through the API unless marked SQL).</p>
+<div class="wrap"><table>
+  <thead><tr><th>Table</th><th>Columns used</th><th>By</th></tr></thead>
+  <tbody>
+    <tr><td><code>workspaces</code></td><td><code>id</code>, <code>slug</code>, <code>name</code>, <code>deleted_at</code></td><td>all pages (API); org-api (SQL)</td></tr>
+    <tr><td><code>users</code></td><td><code>id</code>, <code>display_name</code>, <code>first_name</code>, <code>last_name</code>, <code>email</code>, <code>is_bot</code>; <code>password</code>, <code>is_password_autoset</code> (seed <code>--reset-passwords</code>, ORM)</td><td>all; org-api (SQL); seed</td></tr>
+    <tr><td><code>workspace_members</code></td><td><code>workspace_id</code>, <code>member_id</code>, <code>role</code>, <code>is_active</code>, <code>deleted_at</code></td><td>org-api (SQL, admin gate); seed (ORM for <code>--invite</code>)</td></tr>
+    <tr><td><code>project_members</code></td><td><code>project_id</code>, <code>member_id</code>, <code>role</code></td><td>OKRs page (<code>member_role</code>); seed</td></tr>
+    <tr><td><code>projects</code></td><td><code>id</code>, <code>identifier</code>, <code>name</code>, <code>description</code>, <code>cycle_view</code>, <code>module_view</code>, <code>network</code></td><td>all pages; seed</td></tr>
+    <tr><td><code>states</code></td><td><code>id</code>, <code>name</code>, <code>group</code>, <code>sequence</code>, <code>default</code></td><td>all pages; seed renames and marks default</td></tr>
+    <tr><td><code>labels</code></td><td><code>id</code>, <code>name</code>, <code>color</code></td><td>approvals, leave, OKRs, seed</td></tr>
+    <tr><td><code>issues</code></td><td><code>id</code>, <code>name</code>, <code>sequence_id</code>, <code>description_html</code>, <code>state_id</code>, <code>parent_id</code>, <code>start_date</code>, <code>target_date</code>, <code>created_at</code>, <code>completed_at</code>, <code>created_by_id</code>, <code>deleted_at</code>; the API also exposes <code>state__group</code>, <code>assignee_ids</code>, <code>label_ids</code>, <code>cycle_id</code>, <code>module_ids</code></td><td>all pages; seed (ORM back-dates <code>created_at</code>, <code>updated_at</code>, <code>completed_at</code>)</td></tr>
+    <tr><td><code>issue_assignees</code></td><td><code>issue_id</code>, <code>assignee_id</code>, <code>deleted_at</code></td><td>via <code>assignee_ids</code>; seed ORM; <code>import_from_project.sql</code></td></tr>
+    <tr><td><code>issue_labels</code></td><td><code>issue_id</code>, <code>label_id</code></td><td>via <code>label_ids</code>; seed ORM</td></tr>
+    <tr><td><code>issue_comments</code></td><td><code>issue_id</code>, <code>comment_html</code>, <code>actor_id</code>, <code>created_at</code></td><td>approvals, leave, OKRs</td></tr>
+    <tr><td><code>cycles</code>, <code>cycle_issues</code></td><td><code>name</code>, <code>start_date</code>, <code>end_date</code>, <code>status</code> (computed); <code>cycle_id</code>, <code>issue_id</code></td><td>OKRs page, seed</td></tr>
+    <tr><td><code>modules</code>, <code>module_issues</code></td><td><code>name</code>, <code>lead_id</code>, <code>member_ids</code> (M2M); <code>module_id</code>, <code>issue_id</code></td><td>OKRs page, seed</td></tr>
+  </tbody>
+</table></div>
+<h3 id="db-access" data-aud="admin">Querying the database</h3>
+<p>The database is not published on the host; use the container. The password is in <code>plane.env</code> and already in the container's environment:</p>
+<pre><code>cd ~/test-plane-/plane-selfhost
+docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T plane-db \
+  sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U plane -d plane'</code></pre>
+<p>Useful queries:</p>
+<pre><code>-- The org chart with names
+SELECT u.display_name AS person, c.role, c.title, m.display_name AS reports_to
+  FROM custom_org_chart c JOIN users u ON u.id = c.user_id
+  LEFT JOIN users m ON m.id = c.manager_user_id
+  JOIN workspaces w ON w.id = c.workspace_id
+ WHERE w.slug = 'northwind-claims' ORDER BY 1;
+
+-- A per-person timesheet from the Attendance project
+SELECT u.display_name, i.created_at AS clock_in, i.completed_at AS clock_out,
+       i.completed_at - i.created_at AS worked
+  FROM issues i JOIN projects p ON p.id = i.project_id AND p.identifier = 'ATT'
+  JOIN issue_assignees a ON a.issue_id = i.id AND a.deleted_at IS NULL
+  JOIN users u ON u.id = a.assignee_id
+ WHERE i.deleted_at IS NULL ORDER BY u.display_name, i.created_at DESC;
+
+-- The approval trail of one request
+SELECT c.created_at, u.display_name, c.comment_stripped
+  FROM issue_comments c JOIN issues i ON i.id = c.issue_id
+  JOIN projects p ON p.id = i.project_id AND p.identifier = 'APR'
+  JOIN users u ON u.id = c.actor_id
+ WHERE i.sequence_id = 1 AND c.deleted_at IS NULL ORDER BY c.created_at;</code></pre>
+
+<h2 id="plane-api" data-group="Data">Plane API usage</h2>
+<p>The pages use Plane's <b>internal web API</b> (the one Plane's own frontend uses, authenticated by the session cookie), not the API-key developer API. Paths are relative to <span class="path">/api</span>; <code>&lt;slug&gt;</code> is the workspace slug and <code>&lt;pid&gt;</code> a project id.</p>
+<div class="wrap"><table>
+  <thead><tr><th>Endpoint</th><th>Used by</th><th>Purpose / notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET /users/me/</code></td><td>all pages, org-api</td><td>Who is signed in: <code>id</code>, <code>display_name</code>, <code>email</code>. 401/403 = not signed in.</td></tr>
+    <tr><td><code>GET /users/me/workspaces/</code></td><td>all pages, apps.js</td><td>Workspaces of the user; list or <code>{results}</code>.</td></tr>
+    <tr><td><code>GET /workspaces/&lt;slug&gt;/projects/</code></td><td>all pages</td><td>Projects with <code>identifier</code>; the list omits <code>description</code>.</td></tr>
+    <tr><td><code>GET /workspaces/&lt;slug&gt;/projects/&lt;pid&gt;/</code></td><td>approvals, leave, OKRs</td><td>Project detail: <code>description</code> (policy text) and <code>member_role</code>.</td></tr>
+    <tr><td><code>GET /workspaces/&lt;slug&gt;/members/</code></td><td>all pages</td><td>Rows with a nested <code>member</code> object (<code>id</code>, <code>display_name</code>, <code>first_name</code>, <code>last_name</code>, <code>is_bot</code>).</td></tr>
+    <tr><td><code>GET …/projects/&lt;pid&gt;/states/</code>, <code>…/issue-labels/</code>, <code>…/cycles/</code>, <code>…/modules/</code></td><td>pages</td><td>Lookups. Cycles carry a computed <code>status</code> (<code>CURRENT</code>, <code>COMPLETED</code>, …).</td></tr>
+    <tr><td><code>GET …/projects/&lt;pid&gt;/issues/?per_page=100&amp;cursor=100:0:0[&amp;assignees=&lt;id&gt;][&amp;order_by=-created_at]</code></td><td>clock, attendance</td><td>v1 list: filters work, no <code>description_html</code>. Pagination: <code>next_page_results</code>, <code>next_cursor</code>.</td></tr>
+    <tr><td><code>GET …/projects/&lt;pid&gt;/v2/issues/?per_page=100&amp;cursor=…&amp;description=true</code></td><td>approvals, leave, OKRs</td><td>v2 list: returns <code>description_html</code> but takes no filters, so pages filter client-side.</td></tr>
+    <tr><td><code>POST …/issues/</code>, <code>PATCH …/issues/&lt;id&gt;/</code>, <code>DELETE …/issues/&lt;id&gt;/</code></td><td>pages, seed</td><td>Create / change / remove a work item. Fields: <code>name</code>, <code>assignee_ids</code>, <code>label_ids</code>, <code>state_id</code>, <code>parent_id</code>, <code>start_date</code>, <code>target_date</code>, <code>description_html</code>.</td></tr>
+    <tr><td><code>GET/POST …/issues/&lt;id&gt;/comments/</code></td><td>approvals, leave, OKRs</td><td>Trail and decisions; <code>comment_html</code>, <code>actor</code>, <code>actor_detail.display_name</code>, <code>created_at</code>.</td></tr>
+    <tr><td><code>POST …/cycles/</code>, <code>POST …/cycles/&lt;id&gt;/cycle-issues/ {issues}</code></td><td>OKRs, seed</td><td>Create a period; put work items in it. Refused when the cycle has ended.</td></tr>
+    <tr><td><code>POST …/issues/&lt;id&gt;/modules/ {modules, removed_modules}</code>; <code>POST …/modules/&lt;id&gt;/issues/ {issues}</code></td><td>OKRs; seed</td><td>Assign a department module.</td></tr>
+    <tr><td><code>POST /workspaces/</code>, <code>PATCH …/projects/&lt;pid&gt;/</code>, <code>POST …/projects/</code>, <code>POST …/projects/&lt;pid&gt;/members/</code>, <code>POST …/issue-labels/</code>, <code>PATCH …/states/&lt;id&gt;/</code>, <code>POST …/states/&lt;id&gt;/mark-default/</code>, <code>POST …/modules/</code>, <code>PATCH …/modules/&lt;id&gt;/</code></td><td>seed</td><td>Workspace and project set-up.</td></tr>
+    <tr><td><code>POST /workspaces/&lt;slug&gt;/invitations/</code>, <code>GET/POST /users/me/workspaces/invitations/</code></td><td>seed</td><td>Invite the mock members; each member accepts through the API.</td></tr>
+    <tr><td><code>PATCH /users/me/</code>, <code>/users/me/onboard/</code>, <code>/users/me/profile/</code></td><td>seed</td><td>Names and onboarding flags so mock accounts skip Plane's onboarding.</td></tr>
+    <tr><td><code>GET /auth/get-csrf-token/</code>, <code>POST /auth/sign-in/</code>, <code>POST /auth/sign-up/</code></td><td>seed</td><td>Form posts with <code>csrfmiddlewaretoken</code> and <code>X-CSRFToken</code>; success = <code>session-id</code> cookie and no <code>error_message</code> in the redirect.</td></tr>
+  </tbody>
+</table></div>
+<h3 id="api-quirks">Quirks the code works around</h3>
+<ul>
+  <li><b>No past timestamps.</b> The API sets <code>created_at</code> and <code>completed_at</code> itself, so historical shifts are created through the ORM (<code>manage.py shell</code> in the <code>api</code> container) and back-dated with <code>Issue.objects.filter(id=…).update(created_at=…, completed_at=…)</code>.</li>
+  <li><b>Two list endpoints.</b> v1 filters but has no descriptions; v2 has descriptions but no filters. Pages pick one per need and never mix.</li>
+  <li><b>Project description</b> only comes from the detail endpoint.</li>
+  <li><b>Overlapping cycles</b> are refused by Plane's UI but accepted by the API; <b>ended cycles</b> refuse new work items at the API too.</li>
+  <li><b>Sample project.</b> A new workspace comes with a sample project named after the workspace; the seed adopts it as Departments (renames, sets identifier <code>DEPT</code>, deletes the sample work items) rather than leaving a stray project.</li>
+  <li><b>Rate limit</b> on <code>/auth/*</code>: 10 per minute per IP; the seed waits when needed.</li>
+  <li><b>Cache invalidation.</b> After adding a member through the ORM the seed calls Plane's <code>invalidate_cache_directly</code> for <code>/api/workspaces/</code>, <code>/api/users/me/workspaces/</code> and the members list, otherwise the API keeps serving the cached lists.</li>
+  <li><b>Lists come in two shapes</b>: a bare array or <code>{results: […]}</code>; every page normalises with <code>asList()</code>.</li>
+</ul>
+
+<h2 id="operations" data-group="Operations" data-aud="admin">Operations</h2>
+<p>Everything runs from <code>~/test-plane-/plane-selfhost/</code>. Plane's script needs to be run from that folder (it uses <code>$PWD/plane-app</code>).</p>
+<h3 id="ops-lifecycle">Start, stop, logs, backup</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>./setup.sh start</code></td><td><code>docker compose up -d</code> with <code>plane-app/docker-compose.yaml</code> and <code>plane-app/plane.env</code>; pulls images per <code>PULL_POLICY=if_not_present</code>.</td></tr>
+    <tr><td><code>./setup.sh stop</code> / <code>restart</code></td><td>Stops or restarts every service. Data stays in the volumes.</td></tr>
+    <tr><td><code>./setup.sh logs [service]</code></td><td>Tails a service's logs; without a name it asks which (Web, Space, API, Worker, Beat-Worker, Migrator, …). For the custom service use compose directly: <code>docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env logs -f org-api</code>.</td></tr>
+    <tr><td><code>./setup.sh backup</code></td><td>Copies the data directories out of the running <code>plane-db</code>, <code>plane-minio</code>, <code>plane-mq</code> and <code>plane-redis</code> containers into <code>plane-app/backup/&lt;YYYYMMDD-HHMM&gt;/</code> as <code>pgdata.tar.gz</code>, <code>uploads.tar.gz</code>, <code>rabbitmq_data.tar.gz</code> and <code>redisdata.tar.gz</code>. Services must be running. <code>custom_org_chart</code> is inside <code>pgdata</code>, so it is included.</td></tr>
+    <tr><td><code>./setup.sh</code> (no argument)</td><td>Menu: 1 Install, 2 Start, 3 Stop, 4 Restart, 5 Upgrade, 6 View Logs, 7 Backup Data, 8 Exit.</td></tr>
+  </tbody>
+</table></div>
+<h3 id="ops-changes">Applying a change</h3>
+<div class="wrap"><table>
+  <thead><tr><th>You changed</th><th>Do</th></tr></thead>
+  <tbody>
+    <tr><td>a page in <code>static/</code>, <code>apps.js</code>, <code>docs.html</code>, a PDF</td><td>Nothing: reload the browser. The folder is bind-mounted; <code>launcher.js</code> is served with <code>no-cache</code>.</td></tr>
+    <tr><td><code>Caddyfile</code></td><td><code>docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d --no-deps --force-recreate proxy</code></td></tr>
+    <tr><td><code>org/server.py</code>, <code>org/schema.sql</code></td><td>Same command with <code>org-api</code> instead of <code>proxy</code>. The schema is re-applied on start.</td></tr>
+    <tr><td><code>web/index.html</code> (via <code>update-index.sh</code>)</td><td>Same command with <code>web</code>.</td></tr>
+    <tr><td><code>docker-compose.yaml</code>, <code>plane.env</code></td><td><code>./setup.sh restart</code> (or <code>up -d</code> for the affected services).</td></tr>
+    <tr><td>the policy, allowances or thresholds</td><td>Edit the project description in Plane (Project settings → General); pages read it on load.</td></tr>
+    <tr><td>anything at all</td><td>Update <a href="#upkeep">this document</a> in the same change.</td></tr>
+  </tbody>
+</table></div>
+<h3 id="ops-upgrade">Upgrading Plane</h3>
+<ol class="steps">
+  <li>Back up: <code>./setup.sh backup</code>.</li>
+  <li><code>./setup.sh upgrade</code>. It downloads the new <code>docker-compose.yaml</code> and env template, keeps a copy of the old ones in <code>plane-app/archive/</code>, and pulls the new images.</li>
+  <li>Re-apply the compose additions: under <code>proxy.volumes</code> the lines <code>./Caddyfile:/etc/caddy/Caddyfile:ro</code> and <code>./static:/srv/static:ro</code>, plus <code>org-api</code> in <code>proxy.depends_on</code>; under <code>web.volumes</code> the line <code>./web/index.html:/usr/share/caddy/html/index.html:ro</code>; and the whole <code>org-api</code> service block (copy it from the archived file).</li>
+  <li>Run <code>plane-app/web/update-index.sh</code> so the mounted <code>index.html</code> matches the new frontend image's asset names.</li>
+  <li>Compare <code>plane-app/Caddyfile</code> with the new proxy image's <code>/etc/caddy/Caddyfile</code> (<code>docker run --rm makeplane/plane-proxy:&lt;tag&gt; cat /etc/caddy/Caddyfile</code>) and port any stock change.</li>
+  <li>Start, then check: the launcher button and the Org chart sidebar item appear (DOM anchors may have moved), each page loads, <span class="path">/org/api/health</span> returns <code>{"ok": true}</code>. Record the new version in this document's edition badge and changelog.</li>
+</ol>
+<div class="callout warn"><b>Warning</b> <code>setup.sh install</code> and <code>upgrade</code> overwrite <code>docker-compose.yaml</code>. Without step 3 the pages return Plane's 404, the launcher disappears and <code>org-api</code> is not started.</div>
+
+<h3 id="ops-clone">Source control and a second computer</h3>
+<p>The project is a git repository whose root is the parent folder, <code>~/test-plane-/</code> (this folder is <code>plane-selfhost/</code> inside it), pushed to GitHub. Everything that makes the install custom is committed: the compose file, the Caddyfile, the pages, the services, the seed and this document. Not committed, because it holds secrets or is written per machine: <code>plane-app/plane.env</code> and <code>plane.env.bak</code>, <code>plane-app/archive/</code>, <code>plane-app/backup/</code>, <code>plane-app/mock/mock-users.json</code> and <code>plane-app/mock/seed-shifts.json</code>.</p>
+<ol class="steps">
+  <li>On the new machine install Docker Desktop and Python 3, clone the repository and <code>cd plane-selfhost</code>.</li>
+  <li><code>plane-app/make-env.sh</code> writes <code>plane-app/plane.env</code> from <code>plane.env.example</code> with fresh secrets and <code>APP_RELEASE=v1.5.0</code>. <code>setup.sh</code> reads the release from that file, so it starts the same Plane version as here.</li>
+  <li><code>./setup.sh start</code> pulls the v1.5.0 images and starts every service, including <code>org-api</code>. The first start runs the migrations and creates the MinIO bucket.</li>
+  <li>Open <span class="path">http://localhost</span>. On a fresh instance Plane first asks for the instance setup (an admin account, at <span class="path">/god-mode</span>); create your own account after that.</li>
+  <li><code>python3 -I plane-app/mock/seed.py --invite you@example.com</code> with that account's email creates the mock company and writes a new <code>mock-users.json</code> with its own password (<a href="#seed">the seed</a>).</li>
+  <li>Do not run <code>./setup.sh install</code> or <code>upgrade</code> to get started: both replace <code>docker-compose.yaml</code> and <code>plane.env</code> with stock downloads (<a href="#ops-upgrade">upgrading</a> covers when that is wanted).</li>
+</ol>
+<div class="callout note"><b>Note</b> The data (Postgres, MinIO, RabbitMQ, Redis) lives in Docker volumes and is not in the repository, so a second machine starts empty; <code>./setup.sh backup</code> here produces the archives to restore into the volumes there by hand. Commit from the repository root. The PDFs under <code>static/docs/</code> are committed too, so regenerate them before committing a change to this document.</div>
+
+<h2 id="seed" data-group="Operations" data-aud="admin">Mock data and the seed</h2>
+<p><code>plane-app/mock/seed.py</code> builds the Northwind Claims company on a running instance. It is idempotent: a re-run updates what exists (matched by name, or by (name, parent) for departments and OKRs) and creates only what is missing. Run it from the host, with Python 3 and no third-party packages:</p>
+<pre><code>cd ~/test-plane-/plane-selfhost
+python3 -I plane-app/mock/seed.py --invite you@example.com          # first run, you as Head of Claims (admin)
+python3 -I plane-app/mock/seed.py --shifts-only                      # refresh the clock history relative to today
+python3 -I plane-app/mock/seed.py --reset-passwords --invite you@example.com   # mock passwords lost or changed</code></pre>
+<div class="wrap"><table>
+  <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>--invite EMAIL[:ROLE]</code></td><td>Adds an existing Plane account to the workspace (role 20 admin by default, 15 member, 5 guest) and to every project as admin, through the ORM; places it as <b>Head of Claims</b> under Maya with Carol, Alice and David reporting to it; gives it the Claims department and the Q4 department objective. Repeatable. Without it those three report to Maya and "you"-owned items are skipped.</td></tr>
+    <tr><td><code>--workspace-name</code>, <code>--workspace-slug</code></td><td>Company name and URL slug (default Northwind Claims / <code>northwind-claims</code>). Pages find the workspace by project identifiers, not by name.</td></tr>
+    <tr><td><code>--shifts-only</code></td><td>Only regenerates the <code>mock-data</code> shifts relative to today, deleting the previous ones and leaving real shifts alone. Needs a previous full run.</td></tr>
+    <tr><td><code>--reset-passwords</code></td><td>First sets every mock account's password to the one in <code>mock-users.json</code> via the Django shell.</td></tr>
+    <tr><td><code>PLANE_URL</code> (env)</td><td>Base URL, default <code>http://localhost</code>.</td></tr>
+  </tbody>
+</table></div>
+<h3 id="seed-steps">What a full run does</h3>
+<ol class="steps">
+  <li><b>Accounts</b>: signs up (or in) the twelve mock people through Plane's auth forms, paced to the 10/minute limit, sets names, marks onboarding done. Credentials go to <code>mock/mock-users.json</code> (one shared password, written before any account is created so an interrupted run strands nothing).</li>
+  <li><b>Workspace</b>: creates it as Maya (the mock admin), invites everyone else as members; each account accepts its invitation through the API.</li>
+  <li><b>Projects and members</b>: Departments (adopting Plane's sample project), Attendance, Approvals, Leave and absence, OKRs (with cycle and module views on); every mock person becomes a project member; <code>--invite</code> accounts are added via the ORM with cache invalidation.</li>
+  <li><b>Department tree</b>: Claims (Head of Claims) › Claim handling (Carol, Bob, Grace), Surveying (Alice, Elena, Henry), Workshop network (David, Farid); Finance &amp; payouts (Ines, Kwame); Customer care (Nia); Executive office (Maya).</li>
+  <li><b>Org chart</b>: writes the reporting lines through <code>/org/api/people</code> so the same validation applies as on the page.</li>
+  <li><b>Approval requests</b>: labels and states, then eight requests created as their requesters with decisions posted as the approvers (a repair award waiting on you, a supplementary estimate waiting on you, a total-loss payout waiting on Carol, a rejected award, approved expenses and purchases).</li>
+  <li><b>Leave</b>: labels and states, eleven requests, some covering today (Bob off sick, Elena on annual leave), Carol's and Alice's waiting on you, Henry's unpaid leave rejected.</li>
+  <li><b>OKRs</b>: labels (levels + Key result), states, three cycles for the current year, quarter and month, one module per top-level department with lead and members, then fourteen objectives with key results and check-ins chosen to mix on-track, at-risk and off-track. Your own objective has no check-ins yet.</li>
+  <li><b>Clock history</b>: deterministic shifts (seeded RNG) per person profile: Maya, Alice, Carol, David, Ines, Nia active; Bob last shift yesterday; Farid 3 weeks ago; Elena about 2 years ago, Kwame about 14 months ago, Henry clocked in 400 days ago and never out, Grace never (the four flagged people). Written to <code>seed-shifts.json</code> and created via the ORM with back-dated timestamps and the <code>mock-data</code> label.</li>
+</ol>
+<h3 id="seed-people">The mock company</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Person</th><th>Job title</th><th>Reports to</th><th>Department</th><th>Workspace role</th></tr></thead>
+  <tbody>
+    <tr><td>Maya Okonkwo</td><td>Managing Director (Executive)</td><td>—</td><td>Executive office</td><td>admin</td></tr>
+    <tr><td><i>you</i> (<code>--invite</code>)</td><td>Head of Claims (Manager)</td><td>Maya</td><td>Claims</td><td>admin (default)</td></tr>
+    <tr><td>Carol Singh</td><td>Claims Team Lead (Manager)</td><td>you</td><td>Claims › Claim handling</td><td>member</td></tr>
+    <tr><td>Bob Martinez, Grace Kim</td><td>Claim Handler</td><td>Carol</td><td>Claims › Claim handling</td><td>member</td></tr>
+    <tr><td>Alice Chen</td><td>Chief Surveyor (Manager)</td><td>you</td><td>Claims › Surveying</td><td>member</td></tr>
+    <tr><td>Elena Petrova, Henry Walsh</td><td>Motor Surveyor</td><td>Alice</td><td>Claims › Surveying</td><td>member</td></tr>
+    <tr><td>David Okafor</td><td>Workshop Network Manager (Manager)</td><td>you</td><td>Claims › Workshop network</td><td>member</td></tr>
+    <tr><td>Farid Haddad</td><td>Repair Coordinator</td><td>David</td><td>Claims › Workshop network</td><td>member</td></tr>
+    <tr><td>Ines Moreau</td><td>Finance &amp; Payouts Manager (Manager)</td><td>Maya</td><td>Finance &amp; payouts</td><td>member</td></tr>
+    <tr><td>Kwame Mensah</td><td>Payments Officer</td><td>Ines</td><td>Finance &amp; payouts</td><td>member</td></tr>
+    <tr><td>Nia Thompson</td><td>Customer Care Lead (Manager)</td><td>Maya</td><td>Customer care</td><td>member</td></tr>
+  </tbody>
+</table></div>
+<div class="callout note"><b>Note</b> Mock e-mail addresses are <code>first.last@example.com</code>. The shared password is only in <code>mock/mock-users.json</code>; it is never written anywhere else, including here.</div>
+
+<h2 id="config" data-group="Operations">Configuration reference</h2>
+<h3 id="config-descriptions">Text configuration in project descriptions</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Project</th><th>Pattern</th><th>Current value</th></tr></thead>
+  <tbody>
+    <tr><td>Approvals (<code>APR</code>)</td><td><code>Type = &lt;levels|all&gt;</code>, separated by anything</td><td>Repair award = 2; Supplementary estimate = 2; Payout above authority = all; Expense = 1; Purchase = 2; Other = all</td></tr>
+    <tr><td>Leave and absence (<code>LVE</code>)</td><td><code>Type = &lt;working days per year&gt;</code></td><td>Annual leave = 22; Sick leave = 10; Unpaid leave = 30; Compassionate leave = 5; Training = 5</td></tr>
+    <tr><td>OKRs (<code>OKR</code>)</td><td><code>On track = &lt;0..1&gt;; At risk = &lt;0..1&gt;</code></td><td>On track = 0.7; At risk = 0.4</td></tr>
+  </tbody>
+</table></div>
+<h3 id="config-requirements">What each page requires in its project</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Page</th><th>Project identifier</th><th>States (by group)</th><th>Labels</th><th>Other</th></tr></thead>
+  <tbody>
+    <tr><td>/clock, /blank</td><td><code>ATT</code> (and <code>DEPT</code> for departments, optional)</td><td>started, completed</td><td>—</td><td>—</td></tr>
+    <tr><td>/approvals</td><td><code>APR</code></td><td>unstarted, started, completed, cancelled</td><td>one per request type</td><td>policy in description; org chart</td></tr>
+    <tr><td>/leave</td><td><code>LVE</code></td><td>unstarted, completed, cancelled</td><td>one per leave type</td><td>allowances in description; org chart</td></tr>
+    <tr><td>/okrs</td><td><code>OKR</code></td><td>unstarted, started, completed, cancelled</td><td>Company, Department, Individual, Key result</td><td>cycles, modules, thresholds; org chart</td></tr>
+    <tr><td>/org</td><td>any workspace</td><td>—</td><td>—</td><td><code>org-api</code> running</td></tr>
+  </tbody>
+</table></div>
+<h3 id="config-params">URL parameters and client storage</h3>
+<div class="wrap"><table>
+  <thead><tr><th>Where</th><th>Key</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>every page, query</td><td><code>embed=1</code></td><td>Embedded in Plane: hide header, full width, links to Plane open in the top window.</td></tr>
+    <tr><td>every page, query</td><td><code>workspace=&lt;slug&gt;</code></td><td>Preferred workspace.</td></tr>
+    <tr><td>every page, query</td><td><code>theme=light|dark</code></td><td>Force the theme (no effect on /leave).</td></tr>
+    <tr><td>/docs, query</td><td><code>audience=member|admin</code>, <code>print=1</code>, <code>part=&lt;group&gt;</code></td><td>Reading view; print every page; limit printing to one sidebar group (<code>start-here</code>, <code>architecture</code>, <code>apps</code>, <code>data</code>, <code>operations</code>, <code>reference</code>).</td></tr>
+    <tr><td>Plane, hash</td><td><code>#app=&lt;id&gt;</code> (legacy <code>#org-chart</code>)</td><td>The app open in the launcher panel.</td></tr>
+    <tr><td>/org, hash</td><td><code>#focus=&lt;user_id&gt;&amp;up=N&amp;down=N</code></td><td>Chart view.</td></tr>
+    <tr><td>/okrs, hash</td><td><code>#period=&lt;cycle_id&gt;</code></td><td>Selected period.</td></tr>
+    <tr><td>/docs, hash</td><td><code>#&lt;chapter-or-section-id&gt;</code></td><td>Deep link to a chapter or subsection.</td></tr>
+    <tr><td><code>localStorage</code></td><td><code>plane-apps.workspace</code></td><td>Last workspace slug a page resolved; read when <code>workspace=</code> is absent.</td></tr>
+  </tbody>
+</table></div>
+<h3 id="config-identifiers">Fixed identifiers in the code</h3>
+<ul>
+  <li>Project identifiers <code>DEPT</code>, <code>ATT</code>, <code>APR</code>, <code>LVE</code>, <code>OKR</code> (pages); legacy <code>ORG</code> (import SQL only).</li>
+  <li>Org chart roles <code>executive</code>, <code>manager</code>, <code>individual_contributor</code>; admin workspace role <code>20</code>.</li>
+  <li>Attendance flag threshold 365 days; "clocked in right now" window 24 h; shift history shown 30 rows.</li>
+  <li>Leave calendar 14 days, tile window 7 days; working days Monday–Friday; balances per calendar year.</li>
+  <li>OKR default thresholds 0.7 / 0.4; level order Company → Department → Individual; project guest role 5 is read-only.</li>
+  <li>org-api: port 8080, auth cache 30 s, body limit 64 KiB, 30 start-up retries.</li>
+  <li>Launcher popover width 318 px; DOM anchors <code>.desktop-header</code>, <code>.desktop-header-actions</code>, <code>#main-sidebar</code>, <code>a[href$="/drafts/"]</code>.</li>
+</ul>
+
+<h2 id="glossary" data-group="Reference">Glossary</h2>
+<div class="wrap"><table>
+  <thead><tr><th>Term</th><th>Meaning here</th></tr></thead>
+  <tbody>
+    <tr><td><b>App</b></td><td>One of the custom pages (org, clock, attendance, leave, approvals, OKRs, docs) listed in the 9-dot launcher.</td></tr>
+    <tr><td><b>App launcher</b></td><td>The 9-dot <b>Apps</b> button added to Plane's top bar by <code>apps.js</code>, and its popover of tiles.</td></tr>
+    <tr><td><b>Approval chain</b></td><td>The ordered list of approvers for a request: the requester's managers upward, cut at the policy's level count.</td></tr>
+    <tr><td><b>Audience</b></td><td>The reading view of this document: <code>member</code> (default) or <code>admin</code> (adds Operations, Mock data and database access). A convenience, not a security boundary.</td></tr>
+    <tr><td><b>Check-in</b></td><td>A new current value for a key result, stored as a 📈 comment and in the KR's description.</td></tr>
+    <tr><td><b>custom_org_chart</b></td><td>The only custom database table: who reports to whom, with role and job title, per workspace.</td></tr>
+    <tr><td><b>Cycle</b></td><td>Plane's time box; used as an OKR period.</td></tr>
+    <tr><td><b>Embed mode</b></td><td>A page opened inside Plane's page area with <code>?embed=1</code>.</td></tr>
+    <tr><td><b>Flagged</b></td><td>A person with no clock event in the last 365 days, or who never clocked.</td></tr>
+    <tr><td><b>Identifier</b></td><td>Plane's short project code (<code>ATT</code>, <code>APR</code>, …); how the pages find their projects.</td></tr>
+    <tr><td><b>Key result (KR)</b></td><td>A measurable sub-work-item of an objective with start, target, unit and current value.</td></tr>
+    <tr><td><b>Level</b></td><td>An objective's scope: Company, Department or Individual (a label).</td></tr>
+    <tr><td><b>Module</b></td><td>Plane's grouping of work items; used as a department inside the OKRs project.</td></tr>
+    <tr><td><b>Mock data</b></td><td>Everything <code>seed.py</code> creates; seeded shifts carry the <code>mock-data</code> label.</td></tr>
+    <tr><td><b>org-api</b></td><td>The sidecar Python service that serves <code>custom_org_chart</code> at <code>/org/api/</code>.</td></tr>
+    <tr><td><b>Period</b></td><td>A year, quarter or month for OKRs; a Plane cycle.</td></tr>
+    <tr><td><b>Policy</b></td><td>The "Type = levels" text in the Approvals project description.</td></tr>
+    <tr><td><b>RAG</b></td><td>Red / amber / green: off track, at risk, on track, from an objective's score and the thresholds.</td></tr>
+    <tr><td><b>Shift</b></td><td>One clock-in / clock-out pair; a work item in Attendance.</td></tr>
+    <tr><td><b>State group</b></td><td>Plane's fixed category of a state (backlog, unstarted, started, completed, cancelled, triage); pages pick states by group.</td></tr>
+    <tr><td><b>Work item</b></td><td>Plane's unit of work (an "issue" in the API and database). Every record of the apps is one.</td></tr>
+    <tr><td><b>Workspace</b></td><td>Plane's top-level tenant; the company.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="faq" data-group="Reference">FAQ and troubleshooting</h2>
+<h3 id="faq-pages">Pages</h3>
+<p><b>A page says "No Attendance project (identifier ATT) is visible to your account."</b> Your account is not a member of the workspace that holds the project, or the project was never created. Run the seed with <code>--invite your@email</code>, or have an admin add you to the workspace and the project in Plane.</p>
+<p><b>A page shows "Sign in to Plane" although I am signed in.</b> The page was opened on a different host or scheme than Plane (cookies are per origin). Open it through the launcher or at <span class="path">http://localhost/…</span>.</p>
+<p><b>The page shows the wrong company.</b> Several workspaces contain the same project identifiers (this install has <code>northwind-claims</code> plus an older <code>departments</code>). Add <code>?workspace=northwind-claims</code> once; the slug is remembered in <code>localStorage</code>.</p>
+<p><b>"The Approvals project needs one state in each of the unstarted, started, completed and cancelled groups."</b> Someone deleted a state in Plane. Re-create one in that group (any name) or re-run the seed, which only renames existing states.</p>
+<p><b>"The OKRs project is missing: label "Key result", level labels."</b> Labels were deleted; re-run the seed or re-create labels with exactly those names.</p>
+<p><b>The org chart page says "(is the org-api service running?)"</b> <code>docker compose … ps org-api</code>; start it with <code>up -d org-api</code>; read its log for a Postgres connection error.</p>
+<p><b>Approve / Reject buttons are missing.</b> They appear only on requests whose current assignee is you and whose state is Pending or In review. Requests you submitted show no buttons.</p>
+<p><b>Why can't I create an objective?</b> The selected period has ended (Plane refuses work items in a finished cycle), or you are a project guest (role 5), or the owner you want is not one of your direct reports in the org chart.</p>
+<p><b>Why is the leave page the wrong colour inside Plane?</b> It lacks the forced-theme CSS; see <a href="#caveats">caveats</a>.</p>
+<h3 id="faq-platform">Platform</h3>
+<p><b>The 9-dot button and the Org chart item are gone.</b> Either <code>web/index.html</code> no longer matches the frontend image (run <code>web/update-index.sh</code> and recreate <code>web</code>), the compose mounts were lost in an upgrade (<a href="#ops-upgrade">upgrade</a>), or Plane's DOM anchors changed (check <code>.desktop-header-actions</code> and the Drafts link in the browser inspector).</p>
+<p><b>Plane shows its 404 page at <span class="path">/clock</span>.</b> The custom Caddyfile is not mounted (the stock one has no custom routes). Check <code>proxy.volumes</code> and recreate the proxy.</p>
+<p><b>I edited <code>apps.js</code> and nothing changed.</b> Hard-reload; the file is served with <code>no-cache</code> but the SPA may still be open from before. Check the console for a syntax error.</p>
+<p><b>Mock accounts cannot sign in.</b> <code>python3 -I plane-app/mock/seed.py --reset-passwords</code> sets them back to the password in <code>mock-users.json</code>.</p>
+<p><b>The seed stops with a 429 or "throttled".</b> Plane's sign-in limit is 10 per minute per IP; the seed paces itself but another client may be using the budget. Wait a minute and re-run (it is idempotent).</p>
+<p><b>How do I see the raw data?</b> Open the project in Plane (every page links to it), or query PostgreSQL (<a href="#db-access">how</a>, admin view).</p>
+<p><b>How do I run this on another computer?</b> Clone the git repository and follow <a href="#ops-clone">Source control and a second computer</a> (admin view): <code>plane-app/make-env.sh</code>, <code>./setup.sh start</code>, create your account, run the seed. Do not run <code>setup.sh install</code>; it replaces the compose file and the env.</p>
+
+<h2 id="caveats" data-group="Reference">Known inconsistencies and caveats</h2>
+<p>Observed while writing this document on 2026-12-01. Each is either a decision to make or a small fix; none blocks the demo.</p>
+<ul>
+  <li><b>Leave page ignores <code>?theme=</code>.</b> <code>leave.html</code> is the only page without the <code>html[data-theme="light|dark"]</code> CSS block, so inside Plane it follows the operating-system theme, not Plane's. Fix: copy the two rules from any other page.</li>
+  <li><b>Header navigation differs per page.</b> <code>clock.html</code> and <code>blank.html</code> do not link to <span class="path">/org</span>; <code>org.html</code> labels the Plane link "Back to Plane" while the others say "Plane"; none links to <span class="path">/docs</span>. Only visible in full-page mode.</li>
+  <li><b>Leftover workspaces.</b> The database holds two older workspaces: <code>departments</code> (the first seed, 10 org-chart rows, its own copies of APR/ATT/DEPT/OKR plus the retired <code>ORG</code> project) and <code>asd</code> (one unrelated project, AXXION). Pages that find a project by identifier may pick <code>departments</code> for a user who is a member of both, and the OKRs period list shows duplicate cycle names across them. Delete the old workspaces in Plane or keep <code>?workspace=</code> set.</li>
+  <li><b>org-api default workspace.</b> With no <code>?workspace=</code> the service assumes the slug <code>departments</code> (the first mock workspace). All pages pass the slug, so this only affects manual calls, but the default should be the current company or none.</li>
+  <li><b>Departments project carries sample labels.</b> Adopting Plane's sample project left the labels <code>admin</code> and <code>concepts</code> on <code>DEPT</code>. Harmless; delete them in Plane if they confuse.</li>
+  <li><b>Triage states.</b> Plane 1.5 added a <code>Triage</code> state (group <code>triage</code>) to new projects. The pages never select it, but a work item moved there by hand disappears from the Attendance "open" logic and reads as <code>draft</code> on the approval pages.</li>
+  <li><b>Client-side authorisation.</b> As described under <a href="#runtime-auth">permissions</a>, the pages decide who sees which buttons; Plane lets any project member change any work item through its own UI or API.</li>
+  <li><b>Description parsing is positional.</b> The approvals, leave and OKR pages treat the first paragraph(s) of a description as the human text and the italic paragraph as metadata; editing a description freely in Plane can change what the card shows (for example a note starting with "Requested by " is hidden).</li>
+  <li><b>Legacy aliases kept.</b> <code>/org/sidebar.js</code> and <code>#org-chart</code> still work for the first version's bookmarks; <code>import_from_project.sql</code> is kept for history only.</li>
+  <li><b>Single API worker.</b> <code>GUNICORN_WORKERS=1</code> and <code>fetchAllIssues</code> reading whole projects (379 shifts today) are fine for a demo; a real company would want more workers and server-side filtering.</li>
+</ul>
+
+<h2 id="upkeep" data-group="Reference">Keeping this document current</h2>
+<div class="callout warn"><b>The rule</b> This module is the technical source of truth for the project. <b>Any change to the project is also made here, in the same change</b>: a new or changed feature, page, route, service, file, flag, data mapping, text format, state, label, project description, table or column, and anything observed to be inconsistent. The change is not done until <code>docs.html</code> says the same thing as the system, the "Last updated" dates (hero and sidebar) are today, the changelog has a line, and the PDFs are regenerated. The same rule is written in <code>~/test-plane-/CLAUDE.md</code> so that AI-assisted changes follow it.</div>
+<h3 id="upkeep-checklist">Checklist for every change</h3>
+<ol class="steps">
+  <li>Find every chapter that describes what you changed. Start from the <a href="#features">Feature inventory</a> (every feature has a row), then the app's chapter, then <a href="#structure">Project structure</a> (new or renamed files), <a href="#runtime">Runtime</a> / <a href="#routing">Routing</a> (services, mounts, routes), <a href="#data-model">Data model</a> / <a href="#database">Database</a> / <a href="#plane-api">Plane API</a> (mappings, formats, tables, endpoints), <a href="#config">Configuration reference</a> (constants, parameters, requirements).</li>
+  <li>Quote labels, messages, file names, identifiers and regular expressions exactly as the code has them. Line counts in the file table may be rounded; everything else is literal.</li>
+  <li>Add a Glossary entry for a new term and an FAQ entry for a likely new question. Remove a caveat you fixed; add one you noticed.</li>
+  <li>Update the two "Last updated" dates (hero <code>.meta</code> and sidebar <code>.foot</code>) and the edition badge if the Plane version changed.</li>
+  <li>Add one line at the top of the changelog below: date, section touched, what changed.</li>
+  <li>Regenerate the PDFs (<a href="#upkeep-pdf">below</a>) and reload <span class="path">/docs</span> in a browser: the sidebar must list the chapter you touched, the deep link to the section must open, and the <code>admin</code> and <code>member</code> views must both render.</li>
+  <li>Pure internals with no visible or structural effect (a comment, a refactor that changes no behaviour, a dependency bump that changes no version shown here) do not need an entry, except that a changed line count or file name still updates the file table.</li>
+</ol>
+<h3 id="upkeep-authoring">How this module is built</h3>
+<ul>
+  <li>One static file, <code>plane-app/static/docs.html</code>, no build step, no framework, no external requests (system fonts). Served by the Caddy route for <span class="path">/docs</span>; <code>&lt;meta name="robots" content="noindex, nofollow"&gt;</code>.</li>
+  <li>Authored as one long document: a hero, then one <code>&lt;h2 id data-group&gt;</code> per chapter with <code>&lt;h3 id&gt;</code> subsections. The script at the end wraps each chapter in a page, numbers the chapters (the only place numbers exist), builds the grouped sidebar with the search box, adds "On this page" boxes (two or more <code>h3</code>) and Previous / Next links, and routes hashes: a chapter id opens the page, a section id opens its page and scrolls to it.</li>
+  <li>Audience: <code>?audience=</code> (<code>member</code> default, <code>admin</code>); without it, a signed-in workspace admin is detected through <code>/org/api/chart</code> (<code>can_edit</code>) and gets the admin view. Elements with <code>data-aud="admin"</code> are hidden below that level: a tagged <code>h2</code> hides its page and sidebar link, a tagged paragraph, card or callout hides itself, an emptied sidebar group hides. The launcher passes <code>audience=admin</code> when it knows the user's workspace role is 20.</li>
+  <li>If the script throws, every page is shown in one long scroll instead of a blank screen (the <code>app</code> class is removed from <code>&lt;html&gt;</code>).</li>
+  <li>Narrow screens: the sidebar becomes a drawer behind a <span class="btn">Menu</span> button. <code>?theme=</code> is honoured like the other pages; the launcher opens it embedded like any app.</li>
+  <li>Visual vocabulary classes: <code>.btn</code>, <code>.status</code>, <code>.path</code>, <code>kbd</code>, <code>ol.steps</code>, <code>.callout.note|tip|warn</code>, <code>.cards</code>, <code>.tag.custom|stock|gen</code>, dark-header tables.</li>
+</ul>
+<h3 id="upkeep-pdf">PDF exports</h3>
+<p><code>plane-app/static/docs/export-pdf.sh</code> renders the document with headless Google Chrome into <code>plane-app/static/docs/</code>, served at <span class="path">/docs/pdf/</span>. It produces the whole document (admin view) and one file per sidebar group so that a part can be shared on its own:</p>
+<div class="wrap"><table>
+  <thead><tr><th>File</th><th>Contents</th></tr></thead>
+  <tbody>
+    <tr><td><a href="/docs/pdf/technical-documentation.pdf">technical-documentation.pdf</a></td><td>Everything, admin view.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-1-start-here.pdf">technical-documentation-1-start-here.pdf</a></td><td>Overview, Feature inventory.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-2-architecture.pdf">technical-documentation-2-architecture.pdf</a></td><td>Project structure, Runtime, Routing, Launcher.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-3-apps.pdf">technical-documentation-3-apps.pdf</a></td><td>The six app chapters.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-4-data.pdf">technical-documentation-4-data.pdf</a></td><td>Data model, Database structure, Plane API usage.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-5-operations.pdf">technical-documentation-5-operations.pdf</a></td><td>Operations, Mock data and seed, Configuration reference.</td></tr>
+    <tr><td><a href="/docs/pdf/technical-documentation-6-reference.pdf">technical-documentation-6-reference.pdf</a></td><td>Glossary, FAQ, Caveats, Keeping current.</td></tr>
+  </tbody>
+</table></div>
+<pre><code>cd ~/test-plane-/plane-selfhost
+plane-app/static/docs/export-pdf.sh          # needs Google Chrome; writes plane-app/static/docs/*.pdf</code></pre>
+<p>The script opens <code>docs.html</code> from disk with <code>?print=1&amp;audience=admin</code> (and <code>&amp;part=&lt;group&gt;</code> for each part): print mode shows every page in one scroll with a page break before each chapter and hides the sidebar. Printing from the browser (<kbd>⌘</kbd><kbd>P</kbd>) does the same for the current audience.</p>
+
+      </div>
+      <footer class="docfoot">
+        <h4>Changelog</h4>
+        <ul>
+          <li><b>2026-12-03</b> · Project structure, Operations, FAQ · The project is now a git repository pushed to GitHub. Added <code>.gitignore</code> at the repository root, <code>plane-app/plane.env.example</code> and <code>plane-app/make-env.sh</code> so a second machine can create its own <code>plane.env</code>, the "Source control and a second computer" procedure, and the matching README section.</li>
+          <li><b>2026-12-01</b> · All sections · First edition of the technical documentation module: feature inventory, structure, runtime, routing, launcher, six app chapters, data model, database, Plane API, operations, seed, configuration, glossary, FAQ, caveats, upkeep rule. Added the <span class="path">/docs</span> route, the <b>Technical docs</b> launcher tile, the PDF exports and the rule in <code>CLAUDE.md</code>.</li>
+        </ul>
+        <p class="muted small">Plane Community Edition v1.5.0 · Northwind Claims company apps · this page is generated from <code>plane-app/static/docs.html</code> and must match the system at all times.</p>
+      </footer>
+    </main>
+  </div>
+  <script>
+  (function () {
+    const AUDIENCES = ['member', 'admin'];
+    const PARAMS = new URLSearchParams(location.search);
+    const html = document.documentElement;
+    if (PARAMS.get('theme')) html.dataset.theme = PARAMS.get('theme');
+    const PRINT = PARAMS.get('print') === '1';
+    const PART = (PARAMS.get('part') || '').toLowerCase();
+    const slug = (s) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+    // Audience: ?audience= wins; else, when signed in, workspace admins (can_edit on our own org API) get the admin view.
+    let audience = (PARAMS.get('audience') || '').toLowerCase();
+    function applyAudience(level) {
+      const idx = Math.max(0, AUDIENCES.indexOf(level));
+      audience = AUDIENCES[idx];
+      document.querySelectorAll('[data-aud]').forEach((el) => {
+        const need = AUDIENCES.indexOf(el.getAttribute('data-aud'));
+        el.classList.toggle('aud-hidden', need > idx);
+      });
+      const line = document.getElementById('aud-line');
+      if (line) {
+        line.textContent = '';
+        line.appendChild(document.createTextNode('Showing the '));
+        const b = document.createElement('b'); b.textContent = audience; line.appendChild(b);
+        line.appendChild(document.createTextNode(' view · '));
+        const other = AUDIENCES[idx ? 0 : 1];
+        const a = document.createElement('a'); const p = new URLSearchParams(location.search); p.set('audience', other);
+        a.href = location.pathname + '?' + p.toString() + location.hash; a.textContent = other + ' view'; line.appendChild(a);
+      }
+    }
+    const style = document.createElement('style'); style.textContent = '.aud-hidden{display:none!important}'; document.head.appendChild(style);
+
+    let pages = [], links = new Map();
+    try {
+      // ---- pages: one per <h2>, grouped by data-group ------------------------------------------------
+      const doc = document.getElementById('doc');
+      const nodes = [...doc.childNodes].filter((n) => n.nodeType === 1 || (n.nodeType === 3 && n.nodeValue.trim()));
+      let cur = null, n = 0;
+      for (const node of nodes) {
+        if (node.nodeType === 1 && node.tagName === 'H2') {
+          n += 1;
+          const page = document.createElement('section'); page.className = 'page'; page.id = 'page-' + node.id;
+          page.dataset.group = node.getAttribute('data-group') || 'Chapters';
+          page.dataset.aud = node.getAttribute('data-aud') || '';
+          page.dataset.title = node.textContent.trim(); page.dataset.n = n; page.dataset.target = node.id;
+          node.insertAdjacentText('afterbegin', n + '. ');
+          doc.insertBefore(page, node); page.appendChild(node); cur = page; pages.push(page);
+        } else if (cur) cur.appendChild(node);
+      }
+      // ---- sidebar -------------------------------------------------------------------------------------
+      const toc = document.getElementById('toc'); const groups = new Map();
+      for (const p of pages) {
+        if (!groups.has(p.dataset.group)) { const g = document.createElement('div'); g.className = 'group'; const b = document.createElement('b'); b.textContent = p.dataset.group; g.appendChild(b); groups.set(p.dataset.group, g); toc.appendChild(g); }
+        const a = document.createElement('a'); a.href = '#' + p.dataset.target; a.dataset.page = p.id;
+        if (p.dataset.aud) a.setAttribute('data-aud', p.dataset.aud);
+        const num = document.createElement('span'); num.className = 'n'; num.textContent = p.dataset.n + '.'; a.appendChild(num);
+        a.appendChild(document.createTextNode(p.dataset.title));
+        a.dataset.search = (p.dataset.title + ' ' + [...p.querySelectorAll('h3')].map((h) => h.textContent).join(' ')).toLowerCase();
+        groups.get(p.dataset.group).appendChild(a); links.set(p.id, a);
+      }
+      // ---- "On this page" + pager per page ------------------------------------------------------------------
+      pages.forEach((p, i) => {
+        const h3s = [...p.querySelectorAll('h3')];
+        if (h3s.length >= 2) {
+          const box = document.createElement('nav'); box.className = 'otp'; const b = document.createElement('b'); b.textContent = 'On this page'; box.appendChild(b);
+          for (const h of h3s) { const a = document.createElement('a'); a.href = '#' + h.id; a.textContent = h.textContent; if (h.getAttribute('data-aud')) a.setAttribute('data-aud', h.getAttribute('data-aud')); box.appendChild(a); }
+          p.querySelector('h2').insertAdjacentElement('afterend', box);
+        }
+        const pager = document.createElement('div'); pager.className = 'pager';
+        const prev = pages[i - 1], next = pages[i + 1];
+        if (prev) { const a = document.createElement('a'); a.href = '#' + prev.dataset.target; a.innerHTML = '<small>Previous</small>'; a.appendChild(document.createTextNode('← ' + prev.dataset.title)); if (prev.dataset.aud) a.setAttribute('data-aud', prev.dataset.aud); pager.appendChild(a); }
+        if (next) { const a = document.createElement('a'); a.className = 'next'; a.href = '#' + next.dataset.target; a.innerHTML = '<small>Next</small>'; a.appendChild(document.createTextNode(next.dataset.title + ' →')); if (next.dataset.aud) a.setAttribute('data-aud', next.dataset.aud); pager.appendChild(a); }
+        p.appendChild(pager);
+      });
+      // ---- part filter for PDF export (?part=<group>) -------------------------------------------------------
+      if (PART) for (const p of pages) p.classList.toggle('part-hidden', slug(p.dataset.group) !== PART);
+      const firstVisible = pages.find((p) => !p.classList.contains('part-hidden')); if (firstVisible) firstVisible.classList.add('first-visible');
+      html.classList.toggle('print-all', PRINT);
+      window.addEventListener('beforeprint', () => html.classList.add('print-all'));
+      window.addEventListener('afterprint', () => { if (!PRINT) html.classList.remove('print-all'); });
+
+      // ---- navigation ------------------------------------------------------------------------------------------
+      const side = document.getElementById('side');
+      function show(id, scrollTo) {
+        const page = pages.find((p) => p.id === id) || pages[0];
+        for (const p of pages) p.classList.toggle('active', p === page);
+        for (const [pid, a] of links) a.classList.toggle('active', pid === page.id);
+        document.getElementById('topbar-title').textContent = page.dataset.title;
+        side.classList.remove('open'); document.getElementById('menu-btn').setAttribute('aria-expanded', 'false');
+        if (scrollTo) requestAnimationFrame(() => { scrollTo.scrollIntoView({ block: 'start' }); const bar = document.querySelector('.topbar'); if (bar && getComputedStyle(bar).display !== 'none') window.scrollBy(0, -bar.offsetHeight - 8); }); else window.scrollTo(0, 0);
+      }
+      function route() {
+        const id = decodeURIComponent(location.hash.replace(/^#/, ''));
+        if (!id) return show(pages[0].id);
+        const target = document.getElementById(id);
+        if (!target) return show(pages[0].id);
+        const page = target.closest('.page');
+        if (!page) return show(pages[0].id, target);
+        if (page.classList.contains('aud-hidden')) { applyAudience(page.dataset.aud); }
+        show(page.id, target.tagName === 'H2' ? null : target);
+      }
+      window.addEventListener('hashchange', route);
+      document.getElementById('menu-btn').addEventListener('click', () => { const open = side.classList.toggle('open'); document.getElementById('menu-btn').setAttribute('aria-expanded', String(open)); });
+      document.addEventListener('click', (e) => { if (side.classList.contains('open') && !side.contains(e.target) && e.target.id !== 'menu-btn') side.classList.remove('open'); });
+      document.getElementById('search').addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase(); let any = false;
+        for (const a of links.values()) { const hit = !q || a.dataset.search.includes(q); a.classList.toggle('hidden', !hit); any = any || hit; }
+        for (const g of toc.children) g.classList.toggle('hidden', ![...g.querySelectorAll('a')].some((a) => !a.classList.contains('hidden') && !a.classList.contains('aud-hidden')));
+        document.getElementById('nomatch').style.display = any ? 'none' : 'block';
+      });
+      applyAudience(audience || AUDIENCES[0]);
+      html.classList.add('app');
+      if (!PRINT) route();
+      // group headers with nothing visible are hidden
+      const hideEmptyGroups = () => { for (const g of toc.children) g.classList.toggle('hidden', ![...g.querySelectorAll('a')].some((a) => !a.classList.contains('aud-hidden'))); };
+      hideEmptyGroups();
+
+      if (!audience && !PRINT) {
+        // No ?audience=: a signed-in workspace admin gets the admin view (can_edit from our own org API).
+        const ws = PARAMS.get('workspace') || (() => { try { return localStorage.getItem('plane-apps.workspace'); } catch { return null; } })();
+        const q = ws ? '?workspace=' + encodeURIComponent(ws) : '';
+        fetch('/org/api/chart' + q, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => { if (d && d.can_edit) { applyAudience('admin'); hideEmptyGroups(); route(); } })
+          .catch(() => {});
+      }
+    } catch (err) {
+      // If anything above fails, show the whole document instead of a blank screen.
+      html.classList.remove('app');
+      for (const p of pages) p.classList.add('active');
+      console.error('docs: pagination failed, showing everything', err);
+    }
+  })();
+  </script>
+</body>
+</html>
