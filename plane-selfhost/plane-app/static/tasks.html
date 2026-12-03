@@ -1,0 +1,1799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks</title>
+  <link rel="stylesheet" href="/apps/lib.css">
+  <style>
+    /* Page-specific only; tokens, cards, tabs, tables, badges and dialogs are in /apps/lib.css. */
+    .tabs { margin-bottom: 1rem; }
+    .toolbar label { margin: 0; }
+    .filter { display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; }
+    .filter select { max-width: 15rem; }
+    .filter input[type="search"] { min-width: 12rem; }
+    .filter input[type="date"] { max-width: 10.5rem; }
+    .filter.check { gap: 0.3rem; }
+    .filter.check input { margin: 0; }
+    #saved { margin-top: -0.25rem; }
+    #saved:empty { display: none; }
+    /* The layout switch: List / Board / Calendar. */
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; background: none; padding: 0.3rem 0.75rem; font-weight: 500; color: var(--ink-2); }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+    #list h3 { margin-top: 1.5rem; }
+    #list > h3:first-child { margin-top: 0; }
+    #list h4 { font-size: 0.92rem; margin: 1.1rem 0 0; font-weight: 600; }
+    td.nowrap, td.actions { white-space: nowrap; }
+    td.actions button { margin-right: 0.25rem; }
+    td.name { min-width: 14rem; width: 36%; }
+    button.link { text-align: left; }
+    .badge { margin-left: 0.35rem; }
+    td > .badge:first-child, dd > .badge:first-child, .drawer-head .badge, .tcard .badge, .col-head .badge { margin-left: 0; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .said { margin-top: 0; min-height: 0; }
+    .said:not(:empty) { margin: 0 0 0.75rem; padding: 0.55rem 0.8rem; border-radius: 10px; background: var(--accent-soft); color: var(--ink); }
+    .said.error:not(:empty) { background: var(--critical-soft); color: var(--ink); }
+    .said button.link { margin-left: 0.5rem; }
+    .callout { margin: 0.4rem 0 0; padding: 0.5rem 0.75rem; border-radius: 10px; background: var(--warn-soft); color: var(--ink); font-size: 0.88rem; white-space: normal; }
+    .callout button { margin: 0.4rem 0.35rem 0 0; }
+    .empty { padding: 1.5rem 0.5rem; color: var(--ink-2); }
+    .record { border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 1rem; margin-top: 0.75rem; }
+    .record-head { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; align-items: baseline; }
+    .record-head button.link { font-weight: 600; }
+    .chain { margin: 0.5rem 0 0; padding-left: 1.6rem; }
+    .chain li { padding: 0.2rem 0; }
+    .chain li > span { margin-left: 0.5rem; }
+    .chain li[aria-current] button.link { font-weight: 700; }
+    .chain li > span.closed { margin-left: 0; }
+    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.25rem; margin: 0.75rem 0 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+    /* Board (by status, or by person in the Team queue): columns that scroll sideways inside their own box. */
+    .board { display: flex; gap: 0.75rem; overflow-x: auto; align-items: flex-start; padding: 0.25rem 0 0.75rem; margin-top: 0.5rem; }
+    .col { flex: 0 0 16.5rem; min-width: 0; background: var(--page); border: 1px solid var(--border); border-radius: 10px; padding: 0.55rem; }
+    .col.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .col.outside { border-style: dashed; }
+    .col-head { margin-bottom: 0.45rem; }
+    #list .col h3 { margin: 0; font-size: 0.92rem; overflow-wrap: anywhere; }
+    .col-head p { margin: 0.15rem 0 0; font-size: 0.8rem; }
+    .col-head .row-actions { margin-top: 0.3rem; }
+    .col-cards { display: grid; gap: 0.5rem; min-height: 3rem; align-content: start; }
+    .col-cards > p { margin: 0; font-size: 0.82rem; }
+    .tcard { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.6rem; font-size: 0.88rem; min-width: 0; }
+    .tcard[draggable="true"] { cursor: grab; }
+    .tcard.dragging { opacity: 0.45; }
+    .tcard.late { border-left: 3px solid var(--critical); }
+    .tcard-head { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; font-size: 0.78rem; }
+    .tcard-name { margin: 0.2rem 0; overflow-wrap: anywhere; }
+    .tcard-name button.link, .tcard-name span { font-weight: 600; }
+    .tcard-meta { display: flex; flex-wrap: wrap; gap: 0.15rem 0.6rem; color: var(--ink-2); font-size: 0.8rem; }
+    .tcard .move { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.4rem; }
+    .tcard .move label { margin: 0; font-size: 0.78rem; }
+    .tcard .move select { width: auto; max-width: 100%; min-width: 0; flex: 1; padding: 0.15rem 0.35rem; font-size: 0.8rem; }
+    .tcard .row-actions { margin-top: 0.4rem; }
+
+    /* Calendar by deadline: a month, Monday first. */
+    .cal-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+    #list .cal-nav h3 { margin: 0 0.4rem; min-width: 9.5rem; font-size: 1rem; }
+    .cal-scroll { overflow-x: auto; }
+    table.cal { table-layout: fixed; min-width: 46rem; }
+    table.cal th { text-transform: none; letter-spacing: 0; }
+    table.cal td { height: 6.4rem; padding: 0.3rem; border: 1px solid var(--border); }
+    table.cal td.other { background: var(--page); }
+    table.cal td.other .day { color: var(--muted); }
+    table.cal .day { display: inline-block; font-size: 0.8rem; font-weight: 600; color: var(--ink-2); padding: 0 0.35rem; border-radius: 999px; }
+    table.cal td.today .day { background: var(--accent); color: #fff; }
+    .cal ul { list-style: none; margin: 0.2rem 0 0; padding: 0; display: grid; gap: 0.15rem; }
+    .cal li { font-size: 0.78rem; min-width: 0; }
+    .cal li > button.link, .cal li > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cal li.late > button.link, .cal li.late > span { color: var(--critical); font-weight: 600; }
+    .cal li.closed > button.link { color: var(--ink-2); text-decoration: line-through; }
+
+    /* The task detail: a modal <dialog> docked to the right edge, full width when the page is narrow. */
+    dialog.drawer { margin: 0 0 0 auto; width: min(46rem, 100vw); max-width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-width: 0 0 0 1px; border-radius: 12px 0 0 12px; }
+    .drawer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; }
+    .drawer-head .spacer { flex: 1; }
+    .drawer h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
+    .drawer h2:focus { outline: none; }                    /* focused by script so a screen reader starts at the title */
+    .drawer h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; margin: 1.4rem 0 0.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+    .drawer .row-actions select { width: auto; }
+    .drawer .row-actions label { margin: 0; }
+    .drawer .row-actions label.check { display: inline-flex; gap: 0.35rem; align-items: center; color: var(--ink); font-size: 0.88rem; }
+    .drawer .row-actions input[type="text"] { width: 9rem; }
+    .drawer .row-actions input[type="file"] { width: auto; max-width: 100%; padding: 0.3rem; }
+    .rich { overflow-wrap: anywhere; }
+    .rich p { margin: 0 0 0.4rem; min-height: 0.6em; }
+    .rich ul, .rich ol { margin: 0 0 0.4rem; padding-left: 1.3rem; }
+    .rich pre { white-space: pre-wrap; }
+    .rich span.mention { color: var(--accent); font-weight: 600; }
+    .log { list-style: none; margin: 0; padding: 0; }
+    .log > li { padding: 0.45rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+    .log .when { display: block; color: var(--muted); font-size: 0.82rem; }
+    .log > li > button.small { margin-left: 0.5rem; }
+    dialog .hint { margin-top: 0.2rem; font-size: 0.85rem; }
+    .mention-list { list-style: none; margin: 0.25rem 0 0; padding: 0.25rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); max-width: 24rem; }
+    .mention-list li { padding: 0.25rem 0.5rem; border-radius: 6px; cursor: pointer; }
+    .mention-list li[aria-selected="true"] { background: var(--accent-soft); }
+    /* Bulk reassign: the tickets that would move, each with a checkbox. */
+    .picks { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.35rem; max-height: 16rem; overflow: auto; }
+    .picks label { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0; color: var(--ink); font-size: 0.9rem; }
+    .picks input { margin-top: 0.2rem; }
+    .saved-item { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
+    .saved-item .row-actions { margin-top: 0.35rem; }
+    label.check { display: flex; gap: 0.4rem; align-items: center; color: var(--ink); }
+
+    @media (max-width: 700px) {
+      dialog.drawer { border-radius: 0; padding: 1rem; }
+      .facts { grid-template-columns: 1fr; gap: 0 1rem; }
+      .facts dd { margin-bottom: 0.4rem; }
+      .col { flex-basis: 15rem; }
+    }
+    /* Narrow (Plane's embedded panel beside its sidebar, a small window, a phone): each row becomes a small card. */
+    @media (max-width: 900px) {
+      table.tasks thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table.tasks, table.tasks tbody, table.tasks tr, table.tasks td { display: block; }
+      table.tasks tr { border: 1px solid var(--border); border-radius: 10px; padding: 0.5rem 0.75rem; margin-top: 0.5rem; }
+      table.tasks td { border: 0; padding: 0.12rem 0; white-space: normal; min-width: 0; }
+      table.tasks td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); font-size: 0.82rem; }
+      table.tasks td.name::before, table.tasks td.actions::before { content: none; }
+      table.tasks td.name { font-weight: 600; width: auto; }
+      table.tasks td.none { display: none; }
+      table.tasks td.actions { margin-top: 0.3rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app"><h1>Tasks</h1><span class="secondary" id="who"></span><nav id="nav" data-here="tasks"></nav></header>
+
+  <main>
+    <section class="card center" id="gate">Loading…</section>
+    <section class="card hidden" id="app">
+      <div class="toolbar" id="actions"></div>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Task views"></div>
+      <div id="panel" role="tabpanel">
+        <div class="toolbar" id="filters"></div>
+        <div class="toolbar" id="saved"></div>
+        <div class="notice said" id="said" role="status" tabindex="-1"></div>
+        <div id="list"></div>
+      </div>
+      <p class="foot">Source: the work items of the Tasks project (<code>TSK</code>) in Plane, read and written through the <code>org-api</code> service, which checks the rules before anything is saved.</p>
+    </section>
+  </main>
+
+  <script src="/apps/lib.js"></script>
+  <script>
+    const { $, el, clear } = App;
+
+    /* ---- the views, the layouts and the filters ----------------------------------------------
+       Everything a view needs is declared here: its tab, how it appears in the URL hash (`api`, plus
+       `parents`), which filters it offers and, per layout, the function that draws the server's
+       answer. A layout a view does not list is not offered for it (Claims / records is a list only). */
+    const VIEWS = [
+      { id: 'mine', label: 'My work', api: 'mine', layouts: { list: drawMine, board: drawStatusBoard, calendar: drawCalendar },
+        filters: ['status', 'type', 'department', 'q', 'due_from', 'due_to', 'overdue', 'archived'] },
+      { id: 'team', label: 'Team queue', api: 'team', layouts: { list: drawTeam, board: drawTeamBoard, calendar: drawCalendar }, layoutLabels: { board: 'Team board' },
+        filters: ['department', 'status', 'type', 'owner', 'q', 'due_from', 'due_to', 'overdue'] },
+      { id: 'created', label: 'Created by me', api: 'created', layouts: { list: drawTable, board: drawStatusBoard, calendar: drawCalendar },
+        filters: ['status', 'type', 'department', 'owner', 'q', 'due_from', 'due_to', 'overdue', 'archived'] },
+      { id: 'waiting', label: 'Waiting on others', api: 'waiting', layouts: { list: drawTable, board: drawStatusBoard, calendar: drawCalendar },
+        filters: ['status', 'type', 'department', 'owner', 'q', 'due_from', 'due_to', 'overdue'] },
+      { id: 'all', label: 'Everything I can see', api: 'all', layouts: { list: drawTable, board: drawStatusBoard, calendar: drawCalendar },
+        filters: ['status', 'type', 'department', 'owner', 'q', 'due_from', 'due_to', 'overdue', 'archived'] },
+      { id: 'records', label: 'Claims / records', api: 'all', parents: 'only', layouts: { list: drawRecords }, filters: ['status', 'department', 'q', 'archived'] },
+    ];
+    const VIEW = Object.fromEntries(VIEWS.map((v) => [v.id, v]));
+    const LAYOUTS = { list: 'List', board: 'Board', calendar: 'Calendar' };
+    /* One entry per filter: its label, the value that means "not filtering", its kind (a select by
+       default) and its choices. The values live in state.route (below) under the same key, which is
+       also the hash parameter and the key in a saved filter. */
+    const FILTERS = {
+      status: { label: 'Status', none: 'open', items: () => [{ value: 'open', label: 'Open' }, ...state.meta.statuses.map((s) => ({ value: s.key, label: s.label })), { value: 'all', label: 'All' }] },
+      type: { label: 'Type', none: '', items: () => [{ value: '', label: 'Any type' }, ...state.meta.types.map((t) => ({ value: t.id, label: t.name }))] },
+      department: { label: 'Team', none: '', items: (view) => (view.id === 'team' ? teamChoices() : [{ value: '', label: 'Any team' }, ...deptOptions()]) },
+      owner: { label: 'Owner', none: '', items: () => [{ value: '', label: 'Anyone' }, { value: 'none', label: 'Nobody (waiting in a queue)' },
+        ...state.meta.people.filter((p) => p.user_id).map((p) => ({ value: p.user_id, label: p.name }))] },
+      q: { label: 'Search', none: '', kind: 'search' },
+      due_from: { label: 'Deadline from', none: '', kind: 'date' },
+      due_to: { label: 'to', none: '', kind: 'date' },
+      overdue: { label: 'Overdue only', none: '', kind: 'check' },
+      archived: { label: 'Archived', none: '', kind: 'check' },
+    };
+    const GROUP_ORDER = ['in_progress', 'blocked', 'todo', 'backlog', 'done', 'cancelled'];
+    const OPEN_COLUMNS = ['backlog', 'todo', 'in_progress', 'blocked'];
+    const STATUS_BADGE = { backlog: '', todo: '', in_progress: ' accent', blocked: ' critical', done: ' good', cancelled: '' };
+    const PRIORITY = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: 'None' };
+    const ORIGIN = { person: 'Created by a person on this page', intake: 'Intake form', chain: 'Next in a chain (created by the system when the task before it was done)',
+      recurring: 'Recurring task (created by the system)', system: 'Another system', plane: 'Made in Plane' };
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const DAY = /^\d{4}-\d{2}-\d{2}$/, MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+    const state = {
+      meta: null,                                 // GET /tasks/meta
+      // The one place for "what is on screen": the view, the layout, every filter, the calendar's month, the open task and the New task form.
+      route: { view: 'mine', layout: 'list', status: 'open', type: '', department: '', owner: '', q: '', due_from: '', due_to: '', overdue: '', archived: '',
+        month: '', task: null, create: false, filter: null },
+      data: null, dataKey: null,                  // the last /tasks answer(s) and the request they answer
+      records: null,                              // view=all&parents=only, for the "Belongs to record" picker (a promise, read when the form opens)
+      filters: null,                              // GET /filters: my saved filters
+      counts: {},                                 // view id -> {key, n}: the count shown in a tab while the filters are the same
+      detail: null, drawer: null,                 // the last /tasks/{id} answer and the open <dialog>
+      said: null,                                 // {text, error, link}: the message after a write
+      dragging: null,                             // the task whose card is being dragged
+      seq: 0, detailSeq: 0, ownHash: null, creating: false, shownView: null, fieldIds: 0, searchTimer: null, csrf: null,
+    };
+
+    // ---- small helpers ----------------------------------------------------------------------
+    const byName = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' });
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+    const trail = (names) => (names && names.length ? names.join(' › ') : '—');
+    const put = (parent, ...kids) => { for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) parent.append(k); return parent; };
+    const btn = (label, run, cls = 'small') => el('button', { class: cls, type: 'button', onclick: (e) => run(e.currentTarget) }, label);
+    const currentView = () => VIEW[state.route.view] || VIEWS[0];
+    const layoutOf = (view, r = state.route) => (view.layouts[r.layout] ? r.layout : 'list');
+    const currentLayout = () => layoutOf(currentView());
+    const layoutLabel = (view, key) => (view.layoutLabels || {})[key] || LAYOUTS[key];
+    const me = () => state.meta.me;
+    const deptById = (id) => state.meta.departments.find((d) => d.id === id) || null;
+    const deptName = (id) => (deptById(id) || {}).name || '—';
+    const typeById = (id) => state.meta.types.find((t) => t.id === id) || null;
+    const personByUser = (id) => state.meta.people.find((p) => p.user_id === id) || null;
+    const deptOptions = () => [...state.meta.departments].sort((a, b) => byName(a.name, b.name)).map((d) => ({ value: d.id, label: d.name }));
+    const canCreate = () => me().is_admin || me().permissions.can_create_tickets;
+    const isOverdue = (t) => (t.overdue !== undefined ? t.overdue : !!(t.open && t.deadline && t.deadline < state.meta.today));
+    const daysBetween = (from, to) => Math.round((App.parseDay(to) - App.parseDay(from)) / 86400000);
+    const ownerText = (t) => t.owner_name + (t.owner_user_id === me().user_id ? ' (you)' : '');
+    const withDates = (text) => String(text).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => App.fmtDay(d));
+    const patch = (id, body) => App.org('/tasks/' + id, { method: 'PATCH', body });
+    const statusLabel = (key) => (FILTERS.status.items().find((s) => s.value === key) || {}).label || key;
+    function fmtSize(n) {
+      if (n < 1024) return plural(n, 'byte');
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+      return `${(n / 1048576).toFixed(1)} MB`;
+    }
+
+    /** App.field with the label tied to its control. */
+    function field(label, control, hint) {
+      const box = App.field(label, control, hint);
+      if (!control.id) control.id = 'f-' + (++state.fieldIds);
+      box.firstChild.htmlFor = control.id;
+      if (box.lastChild !== control && hint) box.lastChild.classList.add('hint');
+      return box;
+    }
+    /** A checkbox with its label after it. */
+    function check(label, input) {
+      if (!input.id) input.id = 'f-' + (++state.fieldIds);
+      return el('label', { class: 'check', for: input.id }, input, label);
+    }
+    function facts(pairs) {
+      const dl = el('dl', 'facts');
+      for (const [k, v] of pairs) if (v !== null && v !== undefined) put(dl, el('dt', null, k), el('dd', null, v));
+      return dl;
+    }
+    const statusBadge = (t) => el('span', 'badge' + STATUS_BADGE[t.status], t.status_label);
+    /** A link that opens a task, or just its name when the server says the caller's role cannot open
+        it (`can_open: false` on chain items; a chain can run through other teams). */
+    const openButton = (t, label) => (t.can_open !== false ? el('button', { class: 'link', type: 'button', onclick: () => openTask(t.id) }, label || t.name)
+      : el('span', { class: 'closed', title: 'In a team your role does not let you open' }, label || t.name));
+    /** The primary button App.dialog made for the dialog that holds `body`. */
+    const primaryOf = (body) => body.closest('dialog').querySelector(':scope > .row-actions > button.primary');
+
+    // ---- Plane's own endpoints (attachments) ------------------------------------------------
+    /* org-api needs no CSRF token; Plane does on every write made with the session cookie. Its
+       csrftoken cookie is HttpOnly, so the token comes from GET /auth/get-csrf-token/ (what Plane's
+       own web app does), once per page load. */
+    function csrfToken(again) {
+      if (!state.csrf || again) {
+        state.csrf = App.api('/auth/get-csrf-token/').then((r) => r.csrf_token);
+        state.csrf.catch(() => { state.csrf = null; });
+      }
+      return state.csrf;
+    }
+    async function planeApi(url, opts = {}, retry = true) {
+      try {
+        return await App.api(url, { method: opts.method || 'GET', body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+          headers: { 'X-CSRFToken': await csrfToken() } });
+      } catch (e) {
+        if (retry && e.status === 403 && /csrf/i.test(e.message)) { await csrfToken(true); return planeApi(url, opts, false); }
+        throw e;
+      }
+    }
+
+    // ---- text from Plane's rich-text editor ---------------------------------------------------
+    /* Comments and descriptions are HTML written by Plane's editor (or by anyone with API access).
+       They are never handed to innerHTML: the HTML is parsed into an inert document and copied node
+       by node, keeping only the tags below and, on links, a checked http(s)/mailto address. Scripts,
+       styles, iframes, forms, event-handler attributes and javascript: URLs cannot come through.
+       The one class kept is "mention" on a <span> (org-api turns Plane's mention nodes into
+       <span class="mention">@Name</span>). */
+    const SAFE_TAGS = new Set(['P', 'BR', 'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'A', 'UL', 'OL', 'LI', 'CODE', 'PRE', 'BLOCKQUOTE',
+      'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'SPAN', 'DIV', 'HR', 'SUB', 'SUP', 'MARK', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD']);
+    const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'FRAME', 'FRAMESET', 'OBJECT', 'EMBED', 'APPLET', 'LINK', 'META', 'BASE', 'TITLE', 'HEAD', 'TEMPLATE',
+      'NOSCRIPT', 'SVG', 'MATH', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT', 'OPTION', 'VIDEO', 'AUDIO', 'SOURCE', 'TRACK', 'CANVAS', 'MAP', 'AREA', 'DIALOG']);
+    const HEADING = { H1: 'h4', H2: 'h4', H3: 'h4', H4: 'h4', H5: 'h4', H6: 'h4' };          // a comment never outranks the page's own headings
+    function safeUrl(href) {
+      try { const u = new URL(String(href || ''), location.origin); return ['http:', 'https:', 'mailto:'].includes(u.protocol) ? u.href : null; }
+      catch { return null; }
+    }
+    function cleanHtml(html) {
+      const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+      const copy = (from, into) => {
+        for (const node of from.childNodes) {
+          if (node.nodeType === 3) { into.append(node.textContent); continue; }
+          if (node.nodeType !== 1) continue;
+          const tag = node.tagName.toUpperCase();
+          if (DROP_TAGS.has(tag)) continue;
+          if (tag === 'IMG' || tag === 'PICTURE' || tag === 'IMAGE-COMPONENT') { into.append(el('span', 'muted', '[image: open the task in Plane to see it]')); continue; }
+          if (!SAFE_TAGS.has(tag)) { copy(node, into); continue; }                            // an unknown wrapper: keep its text
+          const href = tag === 'A' ? safeUrl(node.getAttribute('href')) : null;
+          if (tag === 'A' && !href) { copy(node, into); continue; }                           // javascript:, data: or no address: the text only
+          const out = document.createElement(HEADING[tag] || tag.toLowerCase());
+          if (href) { out.href = href; out.target = '_blank'; out.rel = 'noopener noreferrer'; }
+          if (tag === 'SPAN' && node.classList.contains('mention')) out.className = 'mention';
+          into.append(copy(node, out));
+        }
+        return into;
+      };
+      return copy(doc.body, el('div', 'rich'));
+    }
+    /** The same HTML as plain text, one line per paragraph: what the Edit form shows and saves. */
+    function htmlToText(html) {
+      const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+      const LINE = new Set(['P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR', 'PRE']), BLOCK = new Set(['DIV', 'UL', 'OL', 'BLOCKQUOTE', 'TABLE']);
+      let out = '';
+      const walk = (from) => {
+        for (const node of from.childNodes) {
+          if (node.nodeType === 3) { out += node.textContent; continue; }
+          if (node.nodeType !== 1) continue;
+          const tag = node.tagName.toUpperCase();
+          if (DROP_TAGS.has(tag)) continue;
+          if (tag === 'BR') { out += '\n'; continue; }
+          const block = LINE.has(tag) || BLOCK.has(tag);
+          if (block && out && !out.endsWith('\n')) out += '\n';                   // text ran straight into this block
+          walk(node);
+          if (LINE.has(tag) || (BLOCK.has(tag) && out && !out.endsWith('\n'))) out += '\n';
+        }
+      };
+      walk(doc.body);
+      return out.replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    // ---- the URL hash -------------------------------------------------------------------------
+    /* #view=mine|team|created|waiting|all [&parents=only] [&layout=board|calendar] [&month=YYYY-MM]
+         &status=<key|all> &type=<id> &department=<id> &owner=<id|none> &q=<text> &due_from=&due_to=<YYYY-MM-DD>
+         &overdue=1 &archived=1 &task=<id> &new=1 ; #filter=<saved filter id> is read once and replaced.
+       Claims / records is view=all&parents=only (parents=1, the first pass's form, is read too).
+       Defaults (view=mine aside) are left out when writing. */
+    function parseRoute(h) {
+      const r = {}, id = (key) => (UUID.test(h.get(key) || '') ? h.get(key) : '');
+      const parents = h.get('parents');
+      const view = h.get('view') === 'all' && (parents === 'only' || parents === '1') ? 'records' : h.get('view');
+      r.view = VIEW[view] ? view : 'mine';
+      r.layout = LAYOUTS[h.get('layout')] ? h.get('layout') : 'list';
+      r.type = id('type');
+      r.department = id('department');
+      r.owner = h.get('owner') === 'none' ? 'none' : id('owner');
+      r.q = (h.get('q') || '').slice(0, 100);
+      for (const key of ['due_from', 'due_to']) r[key] = DAY.test(h.get(key) || '') ? h.get(key) : '';
+      r.overdue = h.get('overdue') === '1' ? '1' : '';
+      r.archived = h.get('archived') === '1' ? '1' : '';
+      // archived tickets are all closed: without a status in the address they are shown in every status
+      r.status = FILTERS.status.items().some((s) => s.value === h.get('status')) ? h.get('status') : r.archived ? 'all' : 'open';
+      r.month = MONTH.test(h.get('month') || '') ? h.get('month') : '';
+      r.task = id('task') || null;
+      r.create = h.get('new') === '1';
+      r.filter = id('filter') || null;
+      return r;
+    }
+    function readHash() { Object.assign(state.route, parseRoute(new URLSearchParams(location.hash.replace(/^#/, '')))); }
+    function hashOf(r) {
+      const view = VIEW[r.view], h = new URLSearchParams({ view: view.api }), layout = layoutOf(view, r);
+      if (view.parents) h.set('parents', view.parents);
+      if (layout !== 'list') h.set('layout', layout);
+      if (layout === 'calendar' && r.month) h.set('month', r.month);
+      for (const key of Object.keys(FILTERS)) if (r[key] !== FILTERS[key].none) h.set(key, r[key]);
+      if (r.task) h.set('task', r.task);
+      if (r.create) h.set('new', '1');
+      return '#' + h;
+    }
+    /** `replace` keeps the browser's Back list short (typing in the search box, opening a form). */
+    function writeHash(replace) {
+      const next = hashOf(state.route);
+      if (location.hash === next) return;
+      if (replace) history.replaceState(null, '', next);
+      else { state.ownHash = next; location.hash = next; }
+    }
+
+    // ---- saved filters ----------------------------------------------------------------------
+    /* A saved filter is the view, the layout and the filters the view offers, under the same keys
+       as the hash. Status is stored as it is (also "open"); "every status" is stored as no status,
+       which is also how the home page counts it (GET /tasks without status). */
+    function filterOfRoute(r = state.route) {
+      const view = VIEW[r.view], f = { view: view.api }, layout = layoutOf(view, r);
+      if (view.parents) f.parents = view.parents;
+      if (layout !== 'list') f.layout = layout;
+      for (const key of view.filters) {
+        if (key === 'status') { if (r.status !== 'all') f.status = r.status; }
+        else if (r[key]) f[key] = r[key];
+      }
+      return f;
+    }
+    const hashOfFilter = (f) => '#' + new URLSearchParams({ ...f.filter, status: f.filter.status || 'all' });
+    /** The saved filter the screen shows now, if any (compared after reading it the way the hash is read). */
+    function matchingFilter() {
+      const now = JSON.stringify(filterOfRoute());
+      return (state.filters || []).find((f) => JSON.stringify(filterOfRoute({ ...state.route, ...parseRoute(new URLSearchParams(hashOfFilter(f).slice(1))) })) === now) || null;
+    }
+    function describeFilter(s) {
+      const id = s.view === 'all' && (s.parents === 'only' || s.parents === '1') ? 'records' : s.view, view = VIEW[id];
+      const parts = [view ? view.label : s.view];
+      if (view && s.layout && s.layout !== 'list' && view.layouts[s.layout]) parts.push(layoutLabel(view, s.layout));
+      parts.push(s.status ? 'Status: ' + statusLabel(s.status) : 'Every status');
+      if (s.type) parts.push('Type: ' + ((typeById(s.type) || {}).name || 'a type that is no longer there'));
+      if (s.department) parts.push('Team: ' + deptName(s.department));
+      if (s.owner) parts.push('Owner: ' + (s.owner === 'none' ? 'nobody' : (personByUser(s.owner) || {}).name || 'someone no longer in the chart'));
+      if (s.q) parts.push(`Search: “${s.q}”`);
+      if (s.due_from) parts.push('Deadline from ' + App.fmtDay(s.due_from));
+      if (s.due_to) parts.push('Deadline to ' + App.fmtDay(s.due_to));
+      if (s.overdue) parts.push('Overdue only');
+      if (s.archived) parts.push('Archived');
+      return parts.join(' · ');
+    }
+    async function loadFilters() {
+      try { state.filters = (await App.org('/filters')).filters; } catch { state.filters = state.filters || null; }
+    }
+    function renderSaved() {
+      const bar = clear($('saved'));
+      if (!state.filters) return;
+      const match = matchingFilter();
+      const pick = App.options(el('select', { id: 'saved-filter' }), [{ value: '', label: state.filters.length ? 'Choose…' : 'None saved yet' },
+        ...state.filters.map((f) => ({ value: f.id, label: f.name + (f.pinned ? ' (pinned)' : '') }))], match ? match.id : '');
+      pick.addEventListener('change', () => { const f = state.filters.find((x) => x.id === pick.value); if (f) applyFilter(f); });
+      put(bar, el('span', 'filter', el('label', { for: 'saved-filter' }, 'Saved filters'), pick),
+        btn('Save this filter…', () => saveFilterDialog(), 'small'),
+        state.filters.length ? btn('Manage…', () => manageFiltersDialog(), 'small') : null);
+    }
+    /** Show a saved filter: its settings become the hash (every other filter back to its default). */
+    function applyFilter(f) {
+      say(null);
+      location.hash = hashOfFilter(f);                                           // hashchange reads and draws it
+    }
+    /** #filter=<id> (the home page's link to a pinned filter): read it, then replace the hash with its settings. */
+    async function followFilter() {
+      const id = state.route.filter;
+      if (!id) return;
+      state.route.filter = null;
+      let f = (state.filters || []).find((x) => x.id === id);
+      if (!f) { await loadFilters(); f = (state.filters || []).find((x) => x.id === id); }
+      if (!f) { writeHash(true); say('That saved filter does not exist any more, or it belongs to someone else.', { error: true }); return; }
+      history.replaceState(null, '', hashOfFilter(f));
+      readHash();
+    }
+    function saveFilterDialog() {
+      say(null);
+      const f = filterOfRoute(), name = el('input', { type: 'text', maxLength: 80, placeholder: 'For example: My team’s overdue' });
+      const pin = el('input', { type: 'checkbox' });
+      const body = el('div', null,
+        el('p', 'secondary', 'Saves the view, the layout and the filters as they are now: ' + describeFilter(f) + '.'),
+        field('Name', name),
+        check('Pin to my home page', pin),
+        el('p', 'muted hint', 'A pinned filter is listed on your home page with the number of tickets it shows. Only you see your saved filters.'));
+      return App.dialog({ title: 'Save this filter', body, actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const n = name.value.trim();
+        if (!n) { name.focus(); throw new Error('Give the filter a name.'); }
+        await App.org('/filters', { method: 'POST', body: { name: n, filter: f, pinned: pin.checked } });
+        close(true);
+        await loadFilters();
+        renderSaved();
+        say(`Saved the filter “${n}”` + (pin.checked ? ' and pinned it to your home page.' : '.'));
+      } }] });
+    }
+    function manageFiltersDialog() {
+      say(null);
+      const list = el('div'), msg = el('div', { class: 'notice', role: 'status' });
+      const done = async (text) => { await loadFilters(); draw(); renderSaved(); App.notice(msg, text); };
+      const fail = (e) => App.notice(msg, e.message, true);
+      const draw = () => {
+        clear(list);
+        if (!state.filters || !state.filters.length) { list.append(el('p', 'muted', 'You have no saved filters.')); return; }
+        for (const f of state.filters) {
+          put(list, el('div', 'saved-item',
+            el('strong', null, f.name), f.pinned ? el('span', 'badge accent', 'Pinned to home') : null,
+            el('div', 'muted', describeFilter(f.filter)),
+            el('div', 'row-actions',
+              btn('Rename…', () => App.dialog({ title: `Rename “${f.name}”`, body: field('Name', el('input', { type: 'text', maxLength: 80, value: f.name, id: 'rename-filter' })),
+                actions: [{ label: 'Rename', primary: true, run: async (close) => {
+                  const n = $('rename-filter').value.trim();
+                  if (!n) throw new Error('Give the filter a name.');
+                  await App.org('/filters/' + f.id, { method: 'PATCH', body: { name: n } });
+                  close(true);
+                  await done(`Renamed “${f.name}” to “${n}”.`);
+                } }] })),
+              btn(f.pinned ? 'Unpin from home' : 'Pin to home', (b) => {
+                b.disabled = true;
+                App.org('/filters/' + f.id, { method: 'PATCH', body: { pinned: !f.pinned } })
+                  .then(() => done(f.pinned ? `“${f.name}” is no longer on your home page.` : `“${f.name}” is pinned to your home page.`), (e) => { b.disabled = false; fail(e); });
+              }),
+              btn('Delete…', () => App.dialog({ title: 'Delete a saved filter', body: el('p', null, `Delete “${f.name}”? This cannot be undone.`),
+                actions: [{ label: 'Delete', danger: true, run: async (close) => {
+                  await App.org('/filters/' + f.id, { method: 'DELETE' });
+                  close(true);
+                  await done(`Deleted “${f.name}”.`);
+                } }] }), 'small danger'))));
+        }
+      };
+      draw();
+      return App.dialog({ title: 'Saved filters', body: el('div', null,
+        el('p', 'secondary', 'Your own filters: only you see them. Choose one under Saved filters to show it; a pinned one is also listed on your home page.'), list, msg) });
+    }
+
+    // ---- messages -----------------------------------------------------------------------------
+    /** Say what happened, in the list and (when a task is open) in its panel. say(null) clears it. */
+    function say(text, opts = {}) {
+      state.said = text ? { text, error: !!opts.error, link: opts.link || null } : null;
+      paintSaid(true);
+    }
+    function paintSaid(reveal) {
+      const m = state.said, inDrawer = state.drawer && state.drawer.querySelector('.said');
+      for (const node of [$('said'), inDrawer]) {
+        if (!node) continue;
+        clear(node).classList.toggle('error', !!(m && m.error));
+        node.setAttribute('role', m && m.error ? 'alert' : 'status');
+        if (!m) continue;
+        node.append(m.text);
+        if (m.link) node.append(el('button', { class: 'link', type: 'button', onclick: m.link.run }, m.link.label));
+      }
+      if (!m || !reveal) return;
+      const shown = inDrawer || $('said');
+      shown.scrollIntoView({ block: 'nearest' });
+      if (document.activeElement === document.body) shown.focus();                // the button that was used is gone after the redraw
+    }
+
+    // ---- loading ------------------------------------------------------------------------------
+    /** The departments whose queue the caller may open: what their role lets them see, and their own. */
+    function teamChoices() {
+      const visible = me().visible_department_ids;
+      return deptOptions().filter((d) => visible === null || visible.includes(d.value) || d.value === me().department_id);
+    }
+    function teamDepartment() {
+      const ids = teamChoices().map((d) => d.value), r = state.route;
+      return ids.includes(r.department) ? r.department : ids.includes(me().department_id) ? me().department_id : ids[0] || null;
+    }
+    /** The query of GET /tasks for a view with the filters as they are now. */
+    function listQuery(view = currentView()) {
+      const q = { view: view.api }, r = state.route;
+      if (view.parents) q.parents = view.parents;
+      for (const key of view.filters) {
+        const value = key === 'department' && view.id === 'team' ? teamDepartment() : r[key];
+        if (key === 'status') { if (value !== 'all') q.status = value; } else if (value) q[key] = value;
+      }
+      return q;
+    }
+    /** The calendar's month (YYYY-MM) and the days its grid shows: Monday before the 1st to Sunday after the last. */
+    const monthShown = () => state.route.month || state.meta.today.slice(0, 7);
+    function calendarRange(month = monthShown()) {
+      const [y, m] = month.split('-').map(Number), first = new Date(y, m - 1, 1), last = new Date(y, m, 0);
+      return { from: App.addDays(first, -((first.getDay() + 6) % 7)), to: App.addDays(last, 6 - ((last.getDay() + 6) % 7)) };
+    }
+    /** What one screen asks the server for: the list, plus the calendar's range or the records' tasks. */
+    function request(view = currentView(), layout = layoutOf(view)) {
+      const req = { list: listQuery(view) };
+      if (layout === 'calendar') {
+        const g = calendarRange(), r = state.route;
+        const from = App.isoDay(g.from), to = App.isoDay(g.to);
+        req.range = { due_from: r.due_from > from ? r.due_from : from, due_to: r.due_to && r.due_to < to ? r.due_to : to };
+      }
+      if (view.id === 'records') req.kids = { view: 'all', ...(state.route.archived ? { archived: '1' } : {}) };
+      return req;
+    }
+    async function fetchData(req) {
+      const get = (query) => App.org('/tasks', { query });
+      if (req.kids) { const [recs, kids] = await Promise.all([get(req.list), get(req.kids)]); return { ...recs, kids: kids.tasks }; }
+      if (req.range) {
+        const [inRange, every] = await Promise.all([get({ ...req.list, ...req.range }), get(req.list)]);
+        return { ...inRange, undated: every.tasks.filter((t) => !t.deadline) };
+      }
+      return get(req.list);
+    }
+    const countKey = (view) => JSON.stringify(listQuery(view));
+    const isFiltered = (view = currentView()) => view.filters.some((k) => !(k === 'department' && view.id === 'team') && state.route[k] !== FILTERS[k].none);
+
+    async function loadMeta() { state.meta = await App.org('/tasks/meta'); }
+    /** The records the caller can see, for the "Belongs to record" picker (read when the form opens). */
+    function loadRecords() {
+      if (!state.records) {
+        state.records = App.org('/tasks', { query: { view: 'all', parents: 'only' } }).then((d) => d.tasks);
+        state.records.catch(() => { state.records = null; });
+      }
+      return state.records;
+    }
+    /** Fetch what the current view and layout show (skipped when the same request is already on screen) and draw it. */
+    async function load(force) {
+      const view = currentView(), box = $('list'), req = request(view), key = JSON.stringify(req), seq = ++state.seq;
+      if (view.id === 'team' && !req.list.department) {
+        state.data = null; state.dataKey = null;
+        put(clear(box), el('p', 'empty', 'You are not in the org chart and no team is visible to your role, so there is no team queue to show. HR can add you on the Org chart page.'));
+        return;
+      }
+      if (!force && state.dataKey === key && state.data) { drawList(); return; }
+      box.setAttribute('aria-busy', 'true');
+      const shown = view.id + ':' + currentLayout();
+      if (state.shownView !== shown) put(clear(box), el('p', 'muted', 'Loading…'));
+      try {
+        const data = await fetchData(req);
+        if (seq !== state.seq) return;
+        state.data = data; state.dataKey = key;
+      } catch (e) {
+        if (seq !== state.seq) return;
+        state.data = null; state.dataKey = null; state.shownView = null;
+        box.removeAttribute('aria-busy');
+        put(clear(box), el('p', { class: 'notice error', role: 'alert' }, 'Could not load the tasks: ' + e.message));
+        return;
+      }
+      box.removeAttribute('aria-busy');
+      drawList();
+    }
+    function drawList() {
+      const view = currentView(), layout = currentLayout(), box = clear($('list'));
+      state.shownView = view.id + ':' + layout;
+      try {
+        const n = view.layouts[layout](box, state.data, view);
+        if (n !== null && n !== undefined) state.counts[view.id] = { key: countKey(view), n };
+      } catch (e) { console.error(e); box.append(el('p', 'notice error', 'Could not draw this view: ' + e.message)); }
+      renderTabs();
+    }
+    /** After a write: read everything again (people's open-task counts, the list, the open task), then say what happened. */
+    async function refresh(text, opts) {
+      state.records = null;
+      await loadMeta().catch(() => null);
+      await Promise.all([load(true), state.route.task ? loadDetail(state.route.task, true) : null]);
+      if (text !== undefined) say(text, opts);
+    }
+    /** One write from a button or select: disabled while it runs; the server's own message when it
+        refuses; everything re-read and `text(result)` said when it went through. */
+    async function act(control, call, text) {
+      const focusId = control && document.activeElement === control ? control.id : null;
+      say(null);
+      if (control) control.disabled = true;
+      let result;
+      try { result = await call(); }
+      catch (e) {
+        if (control) { control.disabled = false; if (focusId) control.focus(); }
+        say(e.message, { error: true });
+        return null;
+      }
+      await refresh(typeof text === 'function' ? text(result) : text);
+      if (focusId && $(focusId)) $(focusId).focus();                             // the redraw made a new copy of the control
+      return result;
+    }
+
+    // ---- tabs and filters ---------------------------------------------------------------------
+    function renderTabs() {
+      const bar = $('tabs');
+      if (!bar.children.length) {
+        put(bar, VIEWS.map((v) => el('button', { type: 'button', role: 'tab', id: 'tab-' + v.id, 'aria-controls': 'panel', onclick: () => setView(v.id) })));
+      }
+      for (const v of VIEWS) {
+        const b = $('tab-' + v.id), c = state.counts[v.id], on = v.id === state.route.view;
+        b.textContent = v.label + (c && c.key === countKey(v) ? ` (${c.n})` : '');
+        b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
+      }
+      $('panel').setAttribute('aria-labelledby', 'tab-' + state.route.view);
+    }
+    function renderFilters() {
+      const view = currentView(), bar = clear($('filters')), r = state.route, layouts = Object.keys(view.layouts);
+      if (layouts.length > 1) {
+        bar.append(el('span', { class: 'seg', role: 'group', 'aria-label': 'Layout' }, layouts.map((key) =>
+          el('button', { type: 'button', id: 'layout-' + key, 'aria-pressed': String(key === currentLayout()), onclick: () => setLayout(key) }, layoutLabel(view, key)))));
+      }
+      for (const key of view.filters) {
+        const f = FILTERS[key], id = 'filter-' + key;
+        if (!f.kind && !f.items(view).length) continue;                           // no team to pick (someone outside the org chart)
+        let control;
+        if (f.kind === 'search') {
+          control = el('input', { type: 'search', id, value: r.q, maxLength: 100, placeholder: 'Name or TSK-number',
+            oninput: () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(() => setFilter('q', control.value.trim(), true), 300); } });
+        } else if (f.kind === 'date') {
+          control = el('input', { type: 'date', id, value: r[key], onchange: () => setFilter(key, DAY.test(control.value) ? control.value : '') });
+        } else if (f.kind === 'check') {
+          control = el('input', { type: 'checkbox', id, checked: r[key] === '1', onchange: () => setFilter(key, control.checked ? '1' : '') });
+          bar.append(el('span', 'filter check', control, el('label', { for: id }, f.label)));
+          continue;
+        } else {
+          control = App.options(el('select', { id, onchange: () => setFilter(key, control.value) }), f.items(view),
+            key === 'department' && view.id === 'team' ? teamDepartment() : r[key]);
+        }
+        bar.append(el('span', 'filter', el('label', { for: id }, f.label), control));
+      }
+      put(bar, el('button', { class: 'link' + (isFiltered(view) ? '' : ' hidden'), type: 'button', id: 'clear-filters', onclick: clearFilters }, 'Clear filters'));
+    }
+    function setView(id) {
+      if (id === state.route.view) return;
+      state.route.view = id;
+      say(null);
+      writeHash();
+      render();
+    }
+    function setLayout(key) {
+      if (key === currentLayout()) return;
+      state.route.layout = key;
+      say(null);
+      writeHash();
+      render();
+      if ($('layout-' + key)) $('layout-' + key).focus();
+    }
+    function setMonth(month) {
+      state.route.month = month === state.meta.today.slice(0, 7) ? '' : month;
+      writeHash(true);
+      load();
+    }
+    function setFilter(key, value, replace) {
+      if (state.route[key] === value) return;
+      state.route[key] = value;
+      if (key === 'archived') state.route.status = value ? 'all' : 'open';      // archived tickets are closed ones
+      writeHash(replace);
+      if (key === 'archived') { renderFilters(); $('filter-archived').focus(); }
+      else $('clear-filters').classList.toggle('hidden', !isFiltered());
+      renderTabs();
+      renderSaved();
+      load();
+    }
+    function clearFilters() {
+      for (const key of Object.keys(FILTERS)) state.route[key] = FILTERS[key].none;
+      writeHash();
+      render();
+      const first = $('filters').querySelector('select, input');
+      if (first) first.focus();
+    }
+    /** Draw everything the route asks for: tabs, filters, the list, the open task, the New task form. */
+    function render() {
+      renderTabs();
+      renderFilters();
+      renderSaved();
+      load();
+      syncDrawer();
+      if (state.route.create && !state.creating) createDialog();
+    }
+    function renderActions() {
+      const bar = clear($('actions'));
+      if (canCreate()) {
+        put(bar, el('button', { class: 'primary', type: 'button', id: 'new-task', onclick: () => createDialog() }, 'New task'),
+          state.meta.templates.map((t) => el('button', { type: 'button', title: t.description || `Fill in the intake form “${t.name}”`, onclick: () => intakeDialog(t) }, t.name)));
+      } else bar.append(el('span', 'muted', 'Your role may not create tasks.'));
+      put(bar, el('span', 'spacer'), btn('Refresh', async (b) => { say(null); b.disabled = true; await refresh(); b.disabled = false; }, null));
+    }
+
+    // ---- rows ---------------------------------------------------------------------------------
+    function deadlineCell(t) {
+      if (!t.deadline) return '—';
+      const out = [App.fmtDay(t.deadline)];
+      if (isOverdue(t)) out.push(el('span', 'badge critical', `Overdue by ${plural(Math.max(1, daysBetween(t.deadline, state.meta.today)), 'day')}`));
+      else if (t.open && t.deadline === state.meta.today) out.push(el('span', 'badge warn', 'Due today'));
+      return out;
+    }
+    function priorityCell(t) {
+      if (t.priority === 'urgent') return el('span', 'badge critical', 'Urgent');
+      if (t.priority === 'high') return el('span', 'badge warn', 'High');
+      return t.priority && t.priority !== 'none' ? PRIORITY[t.priority] || t.priority : '—';
+    }
+    /** The record a task belongs to, from the row's parent_* fields; a link only when the caller may open it. */
+    function recordCell(t) {
+      if (!t.parent_id) return '—';
+      if (!t.parent_key) return el('span', 'muted', 'A record outside what you can see');
+      const label = `${t.parent_key} ${t.parent_name}`;
+      return t.parent_can_open ? el('button', { class: 'link', type: 'button', onclick: () => openTask(t.parent_id) }, label)
+        : el('span', { class: 'muted', title: 'In a team your role does not let you open' }, label);
+    }
+    const escalatedBadge = (t) => (t.escalation_level > 0 ? el('span', 'badge warn', t.escalation_level > 1 ? 'Escalated twice' : 'Escalated') : null);
+    /** Extra marks after a task's name: escalated, an owner who moved to another team, archived. */
+    function nameCell(t) {
+      return [openButton(t), escalatedBadge(t),
+        t.moved ? el('span', 'badge warn', `Owner moved to ${deptName(t.moved_to_department_id)}`) : null,
+        t.archived ? el('span', 'badge', 'Archived') : null];
+    }
+    const COLS = {
+      key: { head: 'Key', cls: 'nowrap', cell: (t) => t.key },
+      name: { head: 'Name', cls: 'name', cell: nameCell },
+      status: { head: 'Status', cell: statusBadge },
+      owner: { head: 'Owner', cell: (t) => (t.owner_user_id ? ownerText(t) : t.is_parent ? '—' : el('span', 'muted', 'Nobody yet')) },
+      type: { head: 'Type', cell: (t) => t.type_name || '—' },
+      team: { head: 'Team', cell: (t) => t.department_name || '—' },
+      deadline: { head: 'Deadline', cell: deadlineCell },
+      priority: { head: 'Priority', cell: priorityCell },
+      record: { head: 'Record', cell: recordCell },
+    };
+    /** A table of tasks. `cols` are keys of COLS; `opts.name` replaces the Name cell, `opts.actions` adds a last column. */
+    function taskTable(tasks, cols, opts = {}) {
+      const rows = tasks.map((t) => {
+        const tr = el('tr');
+        for (const c of cols) {
+          const content = c === 'name' && opts.name ? opts.name(t) : COLS[c].cell(t);
+          tr.append(el('td', { class: [COLS[c].cls, content === '—' ? 'none' : null].filter(Boolean).join(' ') || null, dataset: { label: COLS[c].head } }, content));
+        }
+        if (opts.actions) { const kids = opts.actions(t); tr.append(el('td', kids && kids.length ? 'actions' : 'actions none', kids)); }
+        return tr;
+      });
+      return el('div', 'scroll-x', el('table', 'tasks',
+        el('thead', null, el('tr', null, cols.map((c) => el('th', { scope: 'col' }, COLS[c].head)), opts.actions ? el('th', { scope: 'col' }, el('span', 'sr', 'Actions')) : null)),
+        el('tbody', null, rows)));
+    }
+    /** The Restore button of an archived ticket (whoever may edit it). */
+    const restoreTask = (t, control) => act(control, () => App.org(`/tasks/${t.id}/restore`, { method: 'POST' }), `Restored ${t.key}: it is back in the lists.`);
+    const archivedActions = (t) => (t.archived && t.can_edit ? [btn('Restore', (b) => restoreTask(t, b))] : []);
+    function summary(tasks, one = 'task') {
+      const late = tasks.filter(isOverdue).length;
+      return el('p', 'secondary', plural(tasks.length, one) + (late ? ` · ${late} overdue` : ''));
+    }
+    /** An empty state: what there is none of, what to do next, and the way out of a filter. */
+    function empty(box, text, ...next) {
+      const filtered = isFiltered();
+      put(box, el('p', 'empty', filtered ? 'Nothing matches these filters. ' : text + ' ', filtered ? btn('Clear filters', clearFilters, 'link') : next));
+      return 0;
+    }
+    const goTo = (id, label) => btn(label, () => setView(id), 'link');
+    /** The empty state of a view that lists tickets (any layout). */
+    function noTasks(box, view) {
+      const create = canCreate() ? 'Use New task to create one.' : null;
+      if (view.id === 'mine') return empty(box, 'You have no open tasks.', canCreate() ? 'Use New task to create one, or take one from the ' : 'Take one from the ', goTo('team', 'Team queue'), '.');
+      if (view.id === 'created') return empty(box, 'You have not created any open tasks.', create);
+      if (view.id === 'waiting') return empty(box, 'Nothing you created is waiting on someone else: a ticket you create for another person or team is listed here until it is done.', create);
+      return empty(box, 'There are no open tasks you can see.', create);
+    }
+
+    // ---- My work ------------------------------------------------------------------------------
+    function drawMine(box, data, view) {
+      const tasks = data.tasks;
+      if (!tasks.length) return noTasks(box, view);
+      box.append(summary(tasks));
+      for (const key of GROUP_ORDER) {
+        const group = tasks.filter((t) => t.status === key);
+        if (group.length) put(box, el('h3', null, `${group[0].status_label} (${group.length})`), taskTable(group, ['key', 'name', 'type', 'team', 'deadline', 'priority', 'record'],
+          state.route.archived ? { actions: archivedActions } : {}));
+      }
+      return tasks.length;
+    }
+
+    // ---- Team queue ---------------------------------------------------------------------------
+    function clockCell(m) {
+      if (m.clock === 'in') return ['Clocked in since ' + App.fmtTime(m.clock_since), m.clock_flagged ? el('span', 'badge critical', 'Shift open too long') : null];
+      return { out: 'Clocked out', not_in: 'Not yet in' }[m.clock] || '—';
+    }
+    const reassignAll = (m, data) => btn('Reassign all open tickets…', () => bulkDialog(m, data));
+    const mayReassignAll = (m, data) => data.can_run_queue && m.user_id && m.open_tasks > 0;
+    function membersTable(data) {
+      const limit = state.meta.open_limit, runs = data.can_run_queue;
+      const rows = data.members.map((m) => el('tr', null,
+        el('td', { class: 'name', dataset: { label: 'Person' } }, m.full_name, m.user_id === me().user_id ? ' (you)' : null,
+          m.id === data.lead_person_id ? el('span', 'badge accent', 'Team lead') : null),
+        el('td', { dataset: { label: 'Role' } }, m.role_name || '—'),
+        el('td', { dataset: { label: 'Open tasks' } }, m.open_tasks === null || m.open_tasks === undefined ? '—' : [String(m.open_tasks),
+          m.open_tasks >= limit ? el('span', 'badge warn', `At the limit of ${limit}`) : null]),
+        el('td', { dataset: { label: 'Clock' } }, clockCell(m)),
+        el('td', { class: m.on_leave ? null : 'none', dataset: { label: 'Leave' } }, m.on_leave ? el('span', 'badge warn', 'On approved leave') : '—'),
+        runs ? el('td', mayReassignAll(m, data) ? 'actions' : 'actions none', mayReassignAll(m, data) ? reassignAll(m, data) : null) : null));
+      return el('div', 'scroll-x', el('table', 'tasks',
+        el('thead', null, el('tr', null, ['Person', 'Role', 'Open tasks', 'Clock', 'Leave'].map((h) => el('th', { scope: 'col' }, h)),
+          runs ? el('th', { scope: 'col' }, el('span', 'sr', 'Actions')) : null)),
+        el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: runs ? 6 : 5, class: 'muted' }, 'Nobody is in this team today.')))));
+    }
+    const takeTask = (t, control) => act(control, () => App.org(`/tasks/${t.id}/take`, { method: 'POST' }), (r) => describe(t, r.task));
+    const releaseTask = (t, control) => act(control, () => App.org(`/tasks/${t.id}/release`, { method: 'POST' }),
+      (r) => `Released ${r.task.key}: it now belongs to ${r.task.department_name || 'the new team'} and follows ${r.task.owner_name || 'its owner'} there.`);
+    /** The flag on a task whose owner moved to another department. Whoever runs the queue gets the two ways out. */
+    function movedFlag(t, runs) {
+      return el('div', 'callout', `${t.owner_name || 'The owner'} moved to ${deptName(t.moved_to_department_id)}: release it to their new team or give it to someone else`,
+        runs ? el('div', null, btn('Release', (b) => releaseTask(t, b)), btn('Reassign…', () => assignDialog(t))) : null);
+    }
+    const teamLine = (data, extra) => el('p', 'secondary', `${trail(data.department.path)} · ${plural(data.members.length, 'person', 'people')}` + (data.can_run_queue ? ' · you run this queue' : '') + (extra || ''));
+    function drawTeam(box, data) {
+      const runs = data.can_run_queue, filtered = isFiltered();
+      const waiting = data.tasks.filter((t) => !t.owner_user_id), owned = data.tasks.filter((t) => t.owner_user_id);
+      put(box,
+        teamLine(data),
+        el('h3', null, 'Team members'), membersTable(data),
+        el('h3', null, `Waiting in the queue (${waiting.length})`),
+        waiting.length ? taskTable(waiting, ['key', 'name', 'status', 'type', 'deadline', 'priority', 'record'], {
+          actions: (t) => (t.open ? [t.can_take ? btn('Take', (b) => takeTask(t, b)) : null, runs ? btn('Assign…', () => assignDialog(t)) : null].filter(Boolean) : []),
+        }) : el('p', 'empty', filtered ? 'Nothing without an owner matches these filters.' : 'Nothing is waiting: a task without an owner lands here until someone takes it or the team lead assigns it.'),
+        el('h3', null, `The team's tasks by owner (${owned.length})`));
+      if (!owned.length) box.append(el('p', 'empty', filtered ? 'No task with an owner matches these filters.' : 'Nobody in this team owns an open task.'));
+      const groups = new Map();
+      for (const t of owned) groups.set(t.owner_user_id, [...(groups.get(t.owner_user_id) || []), t]);
+      for (const group of [...groups.values()].sort((a, b) => byName(a[0].owner_name, b[0].owner_name))) {
+        put(box, el('h4', null, `${ownerText(group[0])} (${group.length})`),
+          taskTable(group, ['key', 'name', 'status', 'type', 'deadline', 'priority', 'record'], {
+            name: (t) => [openButton(t), escalatedBadge(t), t.moved ? movedFlag(t, runs) : null],
+          }));
+      }
+      if (filtered) box.append(el('p', 'foot', btn('Clear filters', clearFilters, 'link')));
+      return data.tasks.length;
+    }
+
+    // ---- Created by me, Waiting on others, Everything I can see ----------------------------------
+    function drawTable(box, data, view) {
+      const tasks = data.tasks;
+      if (!tasks.length) return noTasks(box, view);
+      put(box, summary(tasks), taskTable(tasks, ['key', 'name', 'status', 'owner', 'type', 'team', 'deadline', 'priority', 'record'],
+        state.route.archived ? { actions: archivedActions } : {}));
+      return tasks.length;
+    }
+
+    // ---- boards -------------------------------------------------------------------------------
+    /* A card per ticket. Drag it to another column, or use the select on the card (the way with a
+       keyboard or a touch screen). A refusal draws the board again from the last answer, so the card
+       is back where it was, and the server's message is shown. */
+    function taskCard(t, opts = {}) {
+      const card = el('article', { class: 'tcard' + (isOverdue(t) ? ' late' : ''), dataset: { id: t.id }, draggable: opts.drag ? 'true' : null,
+        'aria-label': `${t.key} ${t.name}` });
+      put(card,
+        el('div', 'tcard-head', el('span', 'secondary', t.key), opts.status ? statusBadge(t) : null,
+          t.priority === 'urgent' || t.priority === 'high' ? priorityCell(t) : null, escalatedBadge(t), t.archived ? el('span', 'badge', 'Archived') : null),
+        el('div', 'tcard-name', openButton(t)),
+        el('div', 'tcard-meta',
+          opts.owner === false ? null : el('span', null, t.owner_user_id ? ownerText(t) : 'Nobody yet'),
+          el('span', null, t.deadline ? ['Deadline ', deadlineCell(t)].flat() : 'No deadline'),
+          t.parent_key ? el('span', null, t.parent_key) : null),
+        t.moved ? el('div', 'callout', `Owner moved to ${deptName(t.moved_to_department_id)}`) : null,
+        opts.control || null,
+        opts.actions && opts.actions.length ? el('div', 'row-actions', opts.actions) : null);
+      if (opts.drag) {
+        card.addEventListener('dragstart', (e) => { state.dragging = t; e.dataTransfer.setData('text/plain', t.key); e.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); });
+        card.addEventListener('dragend', () => { state.dragging = null; card.classList.remove('dragging'); });
+      }
+      return card;
+    }
+    /** A select on a card that moves it (status, or owner on the team board). */
+    function cardSelect(t, what, items, value, onPick) {
+      const id = `card-${what.toLowerCase()}-${t.id}`;
+      const sel = App.options(el('select', { id }), items, value);
+      sel.addEventListener('change', () => onPick(sel.value || null, sel));
+      return el('div', 'move', el('label', { for: id }, what), sel);
+    }
+    /** A board column. `accept(t)` says whether a dragged card may land here; `drop(t)` makes the change. */
+    function column(head, cards, { accept, drop, cls } = {}) {
+      const list = el('div', 'col-cards', cards.length ? cards : el('p', 'muted', 'None'));
+      const col = el('section', { class: 'col' + (cls ? ' ' + cls : '') }, el('div', 'col-head', head), list);
+      if (!drop) return col;
+      col.addEventListener('dragover', (e) => { if (!state.dragging || !accept(state.dragging)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('over'); });
+      col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); });
+      col.addEventListener('drop', (e) => {
+        e.preventDefault();
+        col.classList.remove('over');
+        const t = state.dragging;
+        state.dragging = null;
+        if (!t || !accept(t)) return;
+        const card = $('list').querySelector(`.tcard[data-id="${t.id}"]`);
+        if (card) { list.querySelector(':scope > p') && list.querySelector(':scope > p').remove(); list.prepend(card); card.classList.remove('dragging'); }
+        drop(t);
+      });
+      return col;
+    }
+    /** The columns of the board by status: the four open ones, Done and Cancelled when the status filter includes them. */
+    function boardStatuses() {
+      const r = state.route;
+      if (r.archived) return ['done', 'cancelled'];
+      if (r.status === 'all') return [...OPEN_COLUMNS, 'done', 'cancelled'];
+      return r.status === 'done' || r.status === 'cancelled' ? [...OPEN_COLUMNS, r.status] : OPEN_COLUMNS;
+    }
+    async function setStatus(t, to, control) {
+      if (!to || to === t.status) return;
+      if (to === 'blocked') { if (!(await blockedDialog(t))) drawList(); return; }                 // Blocked asks for an optional reason first
+      if (!(await act(control, () => patch(t.id, { status: to }), (r) => describe(t, r.task)))) drawList();
+    }
+    function drawStatusBoard(box, data, view) {
+      const tasks = data.tasks;
+      if (!tasks.length) return noTasks(box, view);
+      const statuses = state.meta.statuses.map((s) => ({ value: s.key, label: s.label }));
+      const movable = (t) => t.can_edit && !t.archived;
+      put(box, summary(tasks),
+        el('p', 'muted', tasks.some(movable) ? 'Drag a card to another column, or use its Status menu, to change the status.' : 'You may not change the status of these tickets.'),
+        el('div', 'board', boardStatuses().map((key) => {
+          const mine = tasks.filter((t) => t.status === key), label = statusLabel(key);
+          return column(el('h3', null, `${label} (${mine.length})`), mine.map((t) => taskCard(t, {
+            drag: movable(t),
+            control: movable(t) ? cardSelect(t, 'Status', statuses, t.status, (to, sel) => setStatus(t, to, sel)) : null,
+            actions: archivedActions(t),
+          })), { accept: (t) => movable(t) && t.status !== key, drop: (t) => setStatus(t, key, null) });
+        })),
+        tasks.some((t) => !boardStatuses().includes(t.status)) ? el('p', 'muted', 'Some tickets are in a status without a column here: choose All under Status to see every column.') : null);
+      return tasks.length;
+    }
+    /** Today's availability of a team member, for the head of their column. */
+    function availability(m) {
+      const out = [];
+      if (m.on_leave) out.push(el('span', 'badge warn', 'On approved leave'));
+      else if (m.clock === 'in') out.push(el('span', 'badge good', 'Clocked in'), m.clock_flagged ? el('span', 'badge critical', 'Shift open too long') : null);
+      else if (m.clock) out.push(el('span', 'badge', { out: 'Clocked out', not_in: 'Not yet in' }[m.clock] || m.clock));
+      if (m.open_tasks >= state.meta.open_limit) out.push(el('span', 'badge warn', `At the limit of ${state.meta.open_limit}`));
+      return out;
+    }
+    /** Give a task to someone (or back to the queue) from the team board: the same rules and questions as the Assign dialog. */
+    async function assignTo(t, userId, control) {
+      if ((t.owner_user_id || null) === (userId || null)) return;
+      say(null);
+      const label = t.owner_user_id ? 'Reassign' : 'Assign', send = (confirm) => patch(t.id, { owner_user_id: userId || null, ...(confirm ? { confirm: true } : {}) });
+      let r;
+      if (control) control.disabled = true;
+      try { r = await send(false); }
+      catch (e) {
+        if (e.status === 409 && e.data && e.data.needs_confirm) {
+          r = await App.dialog({ title: `${label} ${t.key}`, body: el('p', null, e.message),
+            actions: [{ label: `${label} anyway`, primary: true, run: async (close) => close(await send(true)) }] });
+        } else say(e.message, { error: true });
+        if (!r) { drawList(); return; }
+      }
+      await refresh(describe(t, r.task));
+    }
+    function drawTeamBoard(box, data) {
+      const runs = data.can_run_queue, tasks = data.tasks, members = data.members;
+      const movable = (t) => runs && t.open && !t.is_parent && !t.archived;
+      const owners = [{ value: '', label: 'Nobody (the queue)' }, ...members.filter((m) => m.user_id).map((m) => ({ value: m.user_id, label: m.full_name + (m.on_leave ? ' (on approved leave)' : '') }))];
+      const card = (t, extra) => taskCard(t, { status: true, owner: false, drag: movable(t),
+        control: movable(t) ? cardSelect(t, 'Owner', owners.some((o) => o.value === (t.owner_user_id || '')) ? owners : [...owners, { value: t.owner_user_id, label: t.owner_name }],
+          t.owner_user_id || '', (to, sel) => assignTo(t, to, sel)) : null, actions: extra });
+      const waiting = tasks.filter((t) => !t.owner_user_id);
+      const cols = [column([el('h3', null, `Unassigned (${waiting.length})`), el('p', 'muted', 'Waiting in the queue')],
+        waiting.map((t) => card(t, t.can_take ? [btn('Take', (b) => takeTask(t, b))] : [])),
+        runs ? { accept: (t) => movable(t) && !!t.owner_user_id, drop: (t) => assignTo(t, null, null) } : {})];
+      for (const m of members) {
+        const mine = tasks.filter((t) => t.owner_user_id && t.owner_user_id === m.user_id);
+        const head = [el('h3', null, m.full_name + (m.user_id === me().user_id ? ' (you)' : '')),
+          el('p', 'secondary', m.open_tasks === null || m.open_tasks === undefined ? (m.user_id ? '' : 'No Plane login') : plural(m.open_tasks, 'open ticket') + (mine.length !== m.open_tasks ? ` · ${mine.length} shown here` : '')),
+          el('p', null, availability(m)),
+          mayReassignAll(m, data) ? el('div', 'row-actions', reassignAll(m, data)) : null];
+        cols.push(column(head, mine.map((t) => card(t)), runs && m.user_id ? { accept: (t) => movable(t) && t.owner_user_id !== m.user_id, drop: (t) => assignTo(t, m.user_id, null) } : {}));
+      }
+      const known = new Set(members.map((m) => m.user_id));
+      const others = new Map();
+      for (const t of tasks) if (t.owner_user_id && !known.has(t.owner_user_id)) others.set(t.owner_user_id, [...(others.get(t.owner_user_id) || []), t]);
+      for (const group of others.values()) {
+        cols.push(column([el('h3', null, ownerText(group[0])), el('p', 'muted', 'Not in this team today')], group.map((t) => card(t, t.moved && runs ? [btn('Release', (b) => releaseTask(t, b))] : [])), { cls: 'outside' }));
+      }
+      put(box, teamLine(data, runs ? '' : ' · read-only: only whoever runs this queue assigns here'),
+        runs ? el('p', 'muted', 'Drag a card to a person to give it to them, or to Unassigned to put it back in the queue; the Owner menu on each card does the same.') : null,
+        el('div', 'board', cols));
+      return tasks.length;
+    }
+
+    // ---- calendar -----------------------------------------------------------------------------
+    function drawCalendar(box, data, view) {
+      const month = monthShown(), [y, m] = month.split('-').map(Number), g = calendarRange(month), today = state.meta.today;
+      const shift = (n) => { const d = new Date(y, m - 1 + n, 1); return App.isoDay(d).slice(0, 7); };
+      const title = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      const byDay = new Map();
+      for (const t of data.tasks) if (t.deadline) byDay.set(t.deadline, [...(byDay.get(t.deadline) || []), t]);
+      const weeks = [];
+      for (let d = g.from; d <= g.to; d = App.addDays(d, 7)) weeks.push([0, 1, 2, 3, 4, 5, 6].map((i) => App.addDays(d, i)));
+      const item = (t) => el('li', { class: isOverdue(t) ? 'late' : t.open ? null : 'closed' }, openButton(t, `${t.key} ${t.name}`),
+        isOverdue(t) ? el('span', 'sr', ' (overdue)') : null);
+      const inMonth = data.tasks.filter((t) => t.deadline && t.deadline.slice(0, 7) === month), late = inMonth.filter(isOverdue).length;
+      put(box,
+        el('div', 'cal-nav',
+          btn('‹ Previous', () => setMonth(shift(-1))), el('h3', { id: 'cal-title', 'aria-live': 'polite' }, title), btn('Next ›', () => setMonth(shift(1))),
+          month !== today.slice(0, 7) ? btn('Today', () => setMonth(today.slice(0, 7))) : null),
+        el('p', 'secondary', `${plural(inMonth.length, 'task')} due in ${title}` + (late ? ` · ${late} overdue` : '')),
+        el('div', 'cal-scroll', el('table', { class: 'cal', 'aria-labelledby': 'cal-title' },
+          el('thead', null, el('tr', null, weeks[0].map((d) => el('th', { scope: 'col' }, d.toLocaleDateString(undefined, { weekday: 'short' }))))),
+          el('tbody', null, weeks.map((week) => el('tr', null, week.map((d) => {
+            const iso = App.isoDay(d), due = byDay.get(iso) || [];
+            return el('td', { class: [iso.slice(0, 7) !== month ? 'other' : null, iso === today ? 'today' : null].filter(Boolean).join(' ') || null, 'aria-current': iso === today ? 'date' : null },
+              el('span', { class: 'day', 'aria-label': App.fmtDay(iso) }, String(d.getDate())), due.length ? el('ul', null, due.map(item)) : null);
+          })))))),
+        el('h3', null, `No deadline (${data.undated.length})`),
+        data.undated.length ? el('ul', 'log', data.undated.map((t) => el('li', null, openButton(t, `${t.key} ${t.name}`), ' ', statusBadge(t),
+          el('span', 'secondary', ' · ' + (t.owner_user_id ? ownerText(t) : 'Nobody yet')))))
+          : el('p', 'muted', isFiltered(view) ? 'None that match these filters.' : 'Every ticket here has a deadline.'));
+      return null;                                                                // the tab keeps the count of the whole list
+    }
+
+    // ---- Claims / records ---------------------------------------------------------------------
+    /** Tasks of one record in chain order: each after the one it follows, loose ones by creation time (as org-api's chain_order). */
+    function chainOrder(tasks) {
+      const ids = new Set(tasks.map((t) => t.id)), followers = new Map(), out = [], seen = new Set();
+      const byCreated = [...tasks].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+      for (const t of byCreated) if (ids.has(t.previous_issue_id)) followers.set(t.previous_issue_id, [...(followers.get(t.previous_issue_id) || []), t]);
+      const walk = (t) => { if (seen.has(t.id)) return; seen.add(t.id); out.push(t); for (const next of followers.get(t.id) || []) walk(next); };
+      for (const t of byCreated) if (!ids.has(t.previous_issue_id)) walk(t);
+      for (const t of byCreated) walk(t);
+      return out;
+    }
+    /** An ordered list of chain tasks with status and owner. `current` marks the task that is open. */
+    function chainList(tasks, current) {
+      return el('ol', 'chain', tasks.map((c) => el('li', { 'aria-current': c.id === current ? 'step' : null },
+        openButton(c, `${c.key} ${c.type_name || c.name}`), statusBadge(c),
+        el('span', 'secondary', c.owner_user_id ? ownerText(c) : c.open ? `Nobody yet: waiting in the ${c.department_name || 'team'} queue` : 'No owner'),
+        c.deadline ? el('span', 'secondary', ['Deadline ', deadlineCell(c)].flat()) : null,
+        c.id === current ? el('span', 'badge', 'This task') : null)));
+    }
+    /** The records (view=all&parents=only, filtered by the server) with the tasks the caller can see under each. */
+    function drawRecords(box, data) {
+      const kids = new Map();
+      for (const t of data.kids) if (t.parent_id) kids.set(t.parent_id, [...(kids.get(t.parent_id) || []), t]);
+      const records = [...data.tasks].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      if (!records.length) {
+        const names = state.meta.templates.map((t) => `“${t.name}”`).join(' or ');
+        return empty(box, 'There are no open records you can see.', !canCreate() ? null : names ? `Start one with ${names} above.`
+          : 'A record is started by an intake form, and none is set up yet: workspace admins and HR add them on the Admin page.');
+      }
+      box.append(el('p', 'secondary', plural(records.length, 'record')));
+      for (const rec of records) {
+        const chain = chainOrder(kids.get(rec.id) || []);
+        put(box, el('article', 'record',
+          el('div', 'record-head', el('span', 'secondary', rec.key), openButton(rec), statusBadge(rec), rec.archived ? el('span', 'badge', 'Archived') : null,
+            el('span', 'muted', [rec.department_name, `started ${App.fmtDay(App.isoDay(new Date(rec.created_at)))}`].filter(Boolean).join(' · ')),
+            archivedActions(rec)),
+          chain.length ? chainList(chain) : el('p', 'muted', 'None of its tasks are listed for you: open the record to see its chain.')));
+      }
+      box.append(el('p', 'foot', 'Each record lists the tasks you can see, in chain order. Open a record for the whole chain, its intake values, comments and history.'));
+      return records.length;
+    }
+
+    // ---- saying what a write did --------------------------------------------------------------
+    /** The differences between a task before and after a write, as one sentence. */
+    function describe(before, after, also = []) {
+      const parts = [];
+      if (before.name !== after.name) parts.push(`renamed to “${after.name}”`);
+      if (before.owner_user_id !== after.owner_user_id) {
+        parts.push(after.owner_user_id ? `the owner is now ${ownerText(after)}` : `it has no owner and waits in the ${after.department_name || 'team'} queue`);
+      }
+      if (before.status !== after.status) parts.push(`status changed from ${before.status_label} to ${after.status_label}`);
+      if (before.department_id !== after.department_id) parts.push(`team changed from ${before.department_name || 'none'} to ${after.department_name || 'none'}`);
+      if (before.deadline !== after.deadline) parts.push(after.deadline ? `deadline ${before.deadline ? 'changed to' : 'set to'} ${App.fmtDay(after.deadline)}` : 'deadline removed');
+      if (before.start_date !== after.start_date) parts.push(after.start_date ? `start date set to ${App.fmtDay(after.start_date)}` : 'start date removed');
+      if (before.priority !== after.priority) parts.push(`priority changed from ${PRIORITY[before.priority] || before.priority} to ${PRIORITY[after.priority] || after.priority}`);
+      parts.push(...also);
+      let text = parts.length ? `${after.key}: ${parts.join('; ')}.` : `Nothing changed on ${after.key}.`;
+      const type = typeById(after.type_id), next = type && typeById(type.next_type_id);
+      if (before.status !== 'done' && after.status === 'done' && next && !after.next_issue_id) {
+        text += ` The next task in the chain, “${next.name}”, is created by the system within a minute: use Refresh to see it.`;
+      }
+      return text;
+    }
+
+    // ---- the task panel -----------------------------------------------------------------------
+    function openTask(id) {
+      if (state.route.task === id) return;
+      state.route.task = id;
+      say(null);
+      writeHash();
+      syncDrawer();
+    }
+    function closeTask() {
+      state.route.task = null;
+      writeHash();
+      syncDrawer();
+    }
+    /** Make the panel match the route: open it, load another task into it, or close it. */
+    function syncDrawer() {
+      const id = state.route.task;
+      if (!id) {
+        if (state.drawer) { state.drawer.close(); state.drawer.remove(); state.drawer = null; state.detail = null; paintSaid(); }
+        return;
+      }
+      if (!state.drawer) {
+        const d = el('dialog', { class: 'drawer', 'aria-label': 'Task' });
+        d.addEventListener('cancel', (e) => { e.preventDefault(); closeTask(); });
+        d.addEventListener('mousedown', (e) => {                                   // a click on the dimmed page behind the panel closes it
+          const box = d.getBoundingClientRect();
+          if (e.target === d && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)) closeTask();
+        });
+        document.body.append(d);
+        d.showModal();
+        state.drawer = d;
+      }
+      if (!state.detail || state.detail.task.id !== id) loadDetail(id);
+    }
+    const drawerHead = (...kids) => el('div', 'drawer-head', kids, el('span', 'spacer'), el('button', { class: 'small', type: 'button', onclick: closeTask }, 'Close'));
+    async function loadDetail(id, keep) {
+      const d = state.drawer, seq = ++state.detailSeq;
+      if (!d) return;
+      if (!keep || !state.detail || state.detail.task.id !== id) { state.detail = null; put(clear(d), drawerHead(el('span', 'secondary', 'Task')), el('p', 'muted', 'Loading…')); }
+      try {
+        const data = await App.org('/tasks/' + id);
+        if (seq !== state.detailSeq || state.route.task !== id || !state.drawer) return;
+        state.detail = data;
+        drawDetail();
+      } catch (e) {
+        if (seq !== state.detailSeq || !state.drawer) return;
+        state.detail = null;
+        put(clear(d), drawerHead(el('span', 'secondary', 'Task')), el('p', { class: 'notice error', role: 'alert' }, 'Could not open this task: ' + e.message));
+      }
+    }
+    /** Intake values with the template's own labels (intake_fields, also when the template was retired since). */
+    function intakeFacts(x) {
+      const values = x.intake, fields = x.intake_fields || [], known = new Set(fields.map((f) => f.key));
+      const label = (k) => { const s = k.replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
+      return facts([...fields.filter((f) => f.key in values).map((f) => [f.label, values[f.key] || '—']),
+        ...Object.keys(values).filter((k) => !known.has(k)).map((k) => [label(k), values[k] || '—'])]);
+    }
+    function detailActions(x) {
+      const t = x.task, mine = t.owner_user_id === me().user_id, row = el('div', 'row-actions');
+      if (t.archived) {                                                          // read-only apart from Restore
+        if (x.can_edit) row.append(btn('Restore', (b) => restoreTask(t, b), 'primary'));
+        return row.children.length ? row : null;
+      }
+      if (x.can_edit) {
+        const sel = App.options(el('select', { id: 'task-status' }), state.meta.statuses.map((s) => ({ value: s.key, label: s.label })), t.status);
+        sel.addEventListener('change', async () => {
+          const to = sel.value;
+          if (to === 'blocked') { if (!(await blockedDialog(t))) sel.value = t.status; return; }     // Blocked asks for an optional reason first
+          if (!(await act(sel, () => patch(t.id, { status: to }), (r) => describe(t, r.task)))) sel.value = t.status;
+        });
+        put(row, el('label', { for: 'task-status' }, 'Status'), sel);
+      }
+      if (!t.is_parent) {                                                        // a record has no owner: its tasks have
+        if (x.can_take) row.append(btn('Take', (b) => takeTask(t, b), 'primary'));
+        if (x.can_edit && (x.can_run_queue || mine || !t.owner_user_id)) row.append(btn(t.owner_user_id ? 'Reassign…' : 'Assign…', () => assignDialog(t), null));
+        if (t.owner_user_id && (mine || x.can_run_queue)) row.append(btn('Put back in the queue', () => queueDialog(t), null));
+        if (t.moved && x.can_run_queue) row.append(btn('Release', (b) => releaseTask(t, b), null));
+      }
+      if (x.can_edit) row.append(btn('Edit…', () => editDialog(x), null));
+      return row.children.length ? row : null;
+    }
+    /** Duplicates: Plane's own "duplicate" relation, both ways. */
+    function duplicatesSection(x) {
+      const t = x.task, dups = x.duplicates || [];
+      const out = [el('h3', null, `Duplicates (${dups.length})`),
+        dups.length ? el('ul', 'log', dups.map((d) => el('li', null, openButton(d, `${d.key} ${d.name}`), ' ', statusBadge(d),
+          d.archived ? el('span', 'badge', 'Archived') : null, d.owner_name ? el('span', 'secondary', ' · ' + d.owner_name) : null,
+          t.archived ? null : btn('Remove link', (b) => act(b, () => App.org(`/tasks/${t.id}/duplicates/${d.id}`, { method: 'DELETE' }),
+            `Removed the duplicate link between ${t.key} and ${d.key}.`)))))
+          : el('p', 'muted', 'No duplicates linked.')];
+      if (t.archived) return out;
+      const key = el('input', { type: 'text', id: 'dup-key', maxLength: 20, placeholder: 'TSK-12', autocomplete: 'off' });
+      const close = el('input', { type: 'checkbox', id: 'dup-close' });
+      const link = btn('Link', (b) => {
+        const k = key.value.trim();
+        if (!k) { say('Type the number of the other ticket, for example TSK-12.', { error: true }); key.focus(); return; }
+        const shut = close.checked;
+        act(b, () => App.org(`/tasks/${t.id}/duplicates`, { method: 'POST', body: { key: k, ...(shut ? { close: true } : {}) } }),
+          (r) => (r.already ? `${t.key} and ${r.linked} were already linked as duplicates.` : `Linked ${t.key} and ${r.linked} as duplicates.`)
+            + (r.closed ? ` ${t.key} is cancelled, with a comment that ${r.linked} carries on.` : ''));
+      }, null);
+      link.id = 'dup-link';
+      out.push(el('div', 'row-actions', el('label', { for: 'dup-key' }, 'Link a duplicate:'), key,
+        t.open && x.can_edit ? check('Close this one as a duplicate', close) : null, link));
+      return out;
+    }
+    /** Attachments live in Plane: uploaded in three steps with the person's own session. */
+    async function uploadAttachment(x, file) {
+      const made = await planeApi(x.attachment_api, { method: 'POST', body: { name: file.name, type: file.type || 'application/octet-stream', size: file.size } });
+      const form = new FormData();
+      for (const [k, v] of Object.entries(made.upload_data.fields)) form.append(k, v);
+      form.append('file', file);
+      const res = await fetch(made.upload_data.url, { method: 'POST', body: form });
+      if (!res.ok) {
+        const xml = new DOMParser().parseFromString(await res.text(), 'application/xml'), why = xml.querySelector('Message');
+        throw new Error(`The file store refused ${file.name}: ${why ? why.textContent : 'HTTP ' + res.status}`);
+      }
+      await planeApi(`${x.attachment_api}${made.asset_id}/`, { method: 'PATCH', body: {} });
+      return made;
+    }
+    function attachmentsSection(x) {
+      const t = x.task, files = x.attachments || [];
+      const out = [el('h3', null, `Attachments (${files.length})`),
+        files.length ? el('ul', 'log', files.map((f) => el('li', null,
+          el('a', { href: f.url, target: '_blank', rel: 'noopener' }, f.name), el('span', 'secondary', ' · ' + fmtSize(f.size)),
+          t.archived ? null : btn('Delete…', () => deleteAttachment(t, f), 'small danger'),
+          el('span', 'when', `${f.by_name} · ${App.fmtDateTime(f.at)}`))))
+          : el('p', 'muted', 'No attachments.')];
+      if (t.archived) return out;
+      const file = el('input', { type: 'file', id: 'attach-file' });
+      const up = btn('Upload', (b) => {
+        const f = file.files[0];
+        if (!f) { say('Choose a file first.', { error: true }); file.focus(); return; }
+        act(b, () => uploadAttachment(x, f), `Attached ${f.name} to ${t.key}.`);
+      }, null);
+      up.id = 'attach-upload';
+      out.push(el('div', 'row-actions', el('label', { class: 'sr', for: 'attach-file' }, 'File to attach'), file, up),
+        el('p', 'muted hint', 'The file is stored in Plane with the ticket; Plane sets the size limit. Open a file by its name.'));
+      return out;
+    }
+    function deleteAttachment(t, f) {
+      say(null);
+      return App.dialog({ title: 'Delete an attachment', body: el('p', null, `Delete ${f.name} from ${t.key}? This cannot be undone here.`),
+        actions: [{ label: 'Delete', danger: true, run: async (close) => {
+          await planeApi(f.url, { method: 'DELETE' });
+          close(true);
+          await refresh(`Deleted ${f.name} from ${t.key}.`);
+        } }] });
+    }
+    /** People who can be mentioned: in the org chart today with a Plane login. */
+    const mentionable = () => state.meta.people.filter((p) => p.user_id);
+    /** The people named "@Full Name" in a comment (longest names first, so "@Ann Lee" is not also "@Ann"). */
+    function mentionsIn(text) {
+      let rest = text;
+      const found = [];
+      for (const p of [...mentionable()].sort((a, b) => b.name.length - a.name.length)) {
+        const marker = '@' + p.name;
+        if (rest.includes(marker)) { found.push(p); rest = rest.split(marker).join(' '); }
+      }
+      return found;
+    }
+    /** Type @ and the start of a name: a list of matching people below the box (arrows, Enter or Tab, Escape). */
+    function mentionAssist(area, list) {
+      let items = [], at = 0, from = -1;
+      const close = () => { items = []; clear(list).classList.add('hidden'); area.setAttribute('aria-expanded', 'false'); area.removeAttribute('aria-activedescendant'); };
+      const pick = (i) => { const p = items[i]; area.setRangeText('@' + p.name + ' ', from, area.selectionStart, 'end'); close(); area.focus(); };
+      const paint = () => {
+        clear(list);
+        items.forEach((p, i) => list.append(el('li', { id: 'mention-opt-' + i, role: 'option', 'aria-selected': String(i === at),
+          onmousedown: (e) => { e.preventDefault(); pick(i); } }, p.name, el('span', 'muted', ' · ' + p.role_name))));
+        list.classList.toggle('hidden', !items.length);
+        area.setAttribute('aria-expanded', String(!!items.length));
+        if (items.length) area.setAttribute('aria-activedescendant', 'mention-opt-' + at); else area.removeAttribute('aria-activedescendant');
+      };
+      area.addEventListener('input', () => {
+        const upto = area.value.slice(0, area.selectionStart), m = upto.match(/(?:^|\s)@([^@\n]{0,30})$/);
+        if (!m) { close(); return; }
+        const q = m[1].toLowerCase();
+        from = upto.length - m[1].length - 1;
+        items = mentionable().filter((p) => { const n = p.name.toLowerCase(); return n.startsWith(q) || n.split(' ').some((w) => w.startsWith(q)); }).slice(0, 6);
+        at = 0;
+        paint();
+      });
+      area.addEventListener('keydown', (e) => {
+        if (!items.length) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); at = (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; paint(); }
+        else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(at); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      });
+      area.addEventListener('blur', () => setTimeout(close, 150));
+    }
+    function commentForm(t, draft) {
+      if (t.archived) return el('p', 'muted', 'Restore the ticket to comment on it.');
+      const comment = el('textarea', { id: 'comment-text', maxLength: 10000, value: draft, placeholder: 'Plain text. Type @ to mention someone.',
+        'aria-autocomplete': 'list', 'aria-controls': 'mention-list', 'aria-expanded': 'false' });
+      const list = el('ul', { class: 'mention-list hidden', id: 'mention-list', role: 'listbox', 'aria-label': 'People to mention' });
+      mentionAssist(comment, list);
+      const pick = App.options(el('select', { id: 'mention-pick' }), [{ value: '', label: 'Mention…' },
+        ...mentionable().map((p) => ({ value: p.user_id, label: p.name + (p.user_id === me().user_id ? ' (you)' : '') }))], '');
+      pick.addEventListener('change', () => {
+        const p = personByUser(pick.value);
+        pick.value = '';
+        if (!p) return;
+        const before = comment.value.slice(0, comment.selectionStart);
+        comment.setRangeText((before && !/\s$/.test(before) ? ' ' : '') + '@' + p.name + ' ', comment.selectionStart, comment.selectionEnd, 'end');
+        comment.focus();
+      });
+      const addComment = btn('Add comment', (b) => {
+        const body = comment.value.trim();
+        if (!body) { say('Type a comment first.', { error: true }); comment.focus(); return null; }
+        const named = mentionsIn(body);
+        return act(b, () => App.org(`/tasks/${t.id}/comments`, { method: 'POST', body: { text: body, ...(named.length ? { mentions: named.map((p) => p.user_id) } : {}) } }),
+          `Comment added to ${t.key}` + (named.length ? `; mentioned ${named.map((p) => p.name).join(', ')}.` : '.')).then((ok) => {
+          const again = $('comment-text');
+          if (ok && again) again.value = '';
+        });
+      }, null);
+      addComment.id = 'comment-add';
+      return [field('Add a comment', comment), list,
+        el('div', 'row-actions', addComment, el('label', { class: 'sr', for: 'mention-pick' }, 'Mention someone'), pick),
+        el('p', 'muted hint', 'Type @ and a name, or use Mention…: Plane notifies the people you mention.')];
+    }
+    function drawDetail() {
+      const d = state.drawer, x = state.detail;
+      if (!d || !x) return;
+      const t = x.task, type = typeById(t.type_id), nextType = type && typeById(type.next_type_id);
+      const draft = (d.querySelector('#comment-text') || {}).value || '';
+      const held = d.contains(document.activeElement) ? document.activeElement.id || 'task-title' : null;
+      const line = (c) => [openButton(c, `${c.key} ${c.name}`), ` (${c.status_label}${c.owner_name ? ', ' + c.owner_name : ''})`];
+
+      const about = facts([
+        ['Status', statusBadge(t)],
+        ['Owner', t.owner_user_id ? [ownerText(t), t.extra_owner_count ? el('span', 'muted', ` · Plane lists ${plural(t.extra_owner_count, 'more assignee')}; the latest one is the owner`) : null]
+          : t.is_parent ? 'A record has no owner: its tasks have' : `Nobody yet: waiting in the ${t.department_name || 'team'} queue`],
+        ['Team', t.department_name || '—'],
+        ['Type', t.type_name || '—'],
+        ['Priority', priorityCell(t)],
+        ['Start date', App.fmtDay(t.start_date)],
+        ['Deadline', deadlineCell(t)],
+        ['End date', t.end_date ? App.fmtDateTime(t.end_date) : '—'],
+        ['Created by', `${t.created_by_name || 'Someone'} · ${App.fmtDateTime(t.created_at)}`],
+        ['Origin', ORIGIN[t.origin] || t.origin],
+        x.parent ? ['Record', line(x.parent)] : null,
+        t.archived ? ['Archived', App.fmtDateTime(t.archived_at)] : null,
+      ].filter(Boolean));
+
+      const text = htmlToText(t.description_html);
+      const chain = [];
+      if (t.is_parent || x.chain.length || x.previous || x.next) {
+        chain.push(el('h3', null, t.is_parent ? 'Tasks of this record' : 'Chain'));
+        if (x.chain.length) chain.push(chainList(x.chain, t.id));
+        else if (t.is_parent) chain.push(el('p', 'muted', 'This record has no tasks yet.'));
+        if ([...x.chain, x.parent, x.previous, x.next].some((c) => c && c.can_open === false)) chain.push(el('p', 'muted', 'A task shown without a link is in a team your role does not let you open.'));
+        if (!t.is_parent) {
+          chain.push(el('p', 'secondary', 'Previous: ', x.previous ? line(x.previous) : 'none, this is the first task of its chain'));
+          chain.push(el('p', 'secondary', 'Next: ', x.next ? line(x.next)
+            : !nextType ? 'none, the chain ends here'
+            : t.status === 'done' ? `“${nextType.name}” is being created by the system`
+            : `“${nextType.name}” is created when this task is Done`));
+        }
+      }
+
+      const owners = x.history.filter((h) => h.field === 'assignees');
+      const logLine = (h) => el('li', null, `${h.actor_name} ${withDates(h.text)}`, el('span', 'when', App.fmtDateTime(h.at)));
+
+      put(clear(d),
+        drawerHead(el('span', 'secondary', t.key), statusBadge(t), t.is_parent ? el('span', 'badge', 'Record') : null,
+          t.archived ? el('span', 'badge', 'Archived') : null,
+          isOverdue(t) ? el('span', 'badge critical', 'Overdue') : null,
+          escalatedBadge(t)),
+        el('h2', { id: 'task-title', tabIndex: -1 }, t.name),
+        el('div', { class: 'notice said', role: 'status', tabIndex: -1 }),
+        t.archived ? el('div', 'callout', `Archived ${App.fmtDateTime(t.archived_at)}. An archived ticket is read-only here: ${x.can_edit ? 'restore it to change it.' : 'whoever may edit it can restore it.'}`) : null,
+        t.moved ? movedFlag(t, false) : null,
+        detailActions(x),
+        about,
+        el('h3', null, 'Description'), text ? cleanHtml(t.description_html) : el('p', 'muted', 'No description.'),
+        chain,
+        x.intake && Object.keys(x.intake).length ? [el('h3', null, 'Intake values'),
+          x.intake_template_name ? el('p', 'muted', `From the intake form “${x.intake_template_name}”.`) : null, intakeFacts(x)] : null,
+        duplicatesSection(x),
+        attachmentsSection(x),
+        el('h3', null, `Comments (${x.comments.length})`),
+        x.comments.length ? el('ul', 'log', x.comments.map((c) => el('li', null, el('strong', null, c.actor_name), el('span', 'when', App.fmtDateTime(c.at)), cleanHtml(c.html))))
+          : el('p', 'muted', 'No comments yet.'),
+        commentForm(t, draft),
+        owners.length ? [el('h3', null, 'Owner history'), el('ul', 'log', owners.map(logLine))] : null,
+        el('h3', null, 'History'),
+        x.history.length ? el('ul', 'log', x.history.map(logLine)) : el('p', 'muted', 'No history yet.'),
+        el('p', 'foot', el('a', { href: x.plane_url, target: '_top' }, 'Open in Plane')));
+      d.setAttribute('aria-label', `${t.key} ${t.name}`);
+      paintSaid();
+      if (held) ($(held) || $('task-title')).focus();                             // the redraw replaced the control that had focus
+    }
+
+    // ---- choosing an owner --------------------------------------------------------------------
+    const personLine = (p) => `${p.name} · ${plural(p.open_tasks || 0, 'open task')}` + (p.open_tasks >= state.meta.open_limit ? ` (at the limit of ${state.meta.open_limit})` : '')
+      + (p.on_leave ? ' · on approved leave' : '');
+    /** May the caller make this person the owner directly (the server's check_owner, without the leave and limit checks)? */
+    function mayAssignTo(p) {
+      if (me().is_admin || p.user_id === me().user_id) return true;
+      const allowed = me().assignable_department_ids;
+      return !!me().permissions.can_assign && (allowed === null || allowed.includes(p.department_id));
+    }
+    /** Fill a <select> with the people the caller may make the owner, grouped by team. People on
+        approved leave are listed but cannot be chosen. `others` = may pick someone other than themselves.
+        `anyone` = list every person (the New task form: whom the caller may not assign to gets the ticket in their team queue). */
+    function ownerChoices(select, { others, first, skip, team, anyone }) {
+      const people = state.meta.people.filter((p) => p.user_id && p.user_id !== skip), self = people.find((p) => p.user_id === me().user_id);
+      const allowed = me().is_admin || anyone ? null : me().assignable_department_ids;
+      clear(select).append(el('option', { value: '' }, first));
+      if (self) select.append(el('option', { value: self.user_id, disabled: !!self.on_leave }, 'Me: ' + personLine(self)));
+      if (!others && !anyone) return select;
+      const depts = deptOptions().filter((d) => allowed === null || allowed.includes(d.value)).sort((a, b) => (b.value === team) - (a.value === team));
+      for (const d of depts) {
+        const inTeam = people.filter((p) => p.department_id === d.value && p !== self).sort((a, b) => byName(a.name, b.name));
+        if (inTeam.length) select.append(el('optgroup', { label: d.label }, inTeam.map((p) => el('option', { value: p.user_id, disabled: !!p.on_leave && mayAssignTo(p) }, personLine(p)))));
+      }
+      return select;
+    }
+    const aboutPerson = (userId) => {
+      const p = personByUser(userId);
+      return p ? `${p.name} · ${p.role_name} · ${deptName(p.department_id)} · ${plural(p.open_tasks || 0, 'open task')}` : '';
+    };
+    /** The 409 `needs_confirm` answer inside a dialog: show the server's question and turn the button into "… anyway".
+        Returns {confirmed(), ask(message), reset()}. */
+    function confirmStep(body, label) {
+      const warn = el('div', { class: 'callout hidden', role: 'alert' });
+      let yes = false;
+      body.append(warn);
+      return {
+        confirmed: () => yes,
+        ask(message) { yes = true; warn.textContent = message; warn.classList.remove('hidden'); primaryOf(body).textContent = label + ' anyway'; },
+        reset() { yes = false; warn.classList.add('hidden'); const b = primaryOf(body); if (b) b.textContent = label; },
+      };
+    }
+    /** After the server said someone is on leave: stop offering them in this dialog too. */
+    function markOnLeave(select) {
+      const o = select.options[select.selectedIndex];
+      if (!o || !o.value) return;
+      if (!o.textContent.includes('on approved leave')) o.textContent += ' · on approved leave';
+      o.disabled = true;
+      select.value = '';
+    }
+
+    function assignDialog(t) {
+      say(null);
+      const again = !!t.owner_user_id, label = again ? 'Reassign' : 'Assign';
+      const others = me().is_admin || me().permissions[again ? 'can_reassign' : 'can_assign'];
+      const who = ownerChoices(el('select'), { others, first: 'Choose a person…', skip: t.owner_user_id, team: t.department_id });
+      const note = el('textarea', { maxLength: 2000 }), about = el('div', 'muted hint');
+      const body = el('div', null,
+        el('p', 'secondary', `${t.name}. ` + (again ? `The owner now is ${ownerText(t)}.` : `It waits in the ${t.department_name || 'team'} queue.`)),
+        field('New owner', who), about,
+        others ? null : el('p', 'muted hint', `Your role may not ${again ? 'reassign tasks' : 'assign tasks to other people'}, so you can only choose yourself.`),
+        field('Handover note (optional)', note, 'Added to the task as a comment.'));
+      const step = confirmStep(body, label);
+      who.addEventListener('change', () => { step.reset(); about.textContent = aboutPerson(who.value); });
+      return App.dialog({ title: `${label} ${t.key}`, body, actions: [{ label, primary: true, run: async (close) => {
+        if (!who.value) throw new Error('Choose the new owner.');
+        const text = note.value.trim();
+        let r;
+        try { r = await patch(t.id, { owner_user_id: who.value, ...(text ? { handover_note: text } : {}), ...(step.confirmed() ? { confirm: true } : {}) }); }
+        catch (e) {
+          if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
+          if (e.status === 409 && e.data && e.data.on_leave) markOnLeave(who);
+          throw e;                                                               // on leave, over the limit, not allowed: in the server's words
+        }
+        close(true);
+        await refresh(describe(t, r.task, text ? ['the handover note was added as a comment'] : []));
+      } }] });
+    }
+    function queueDialog(t) {
+      say(null);
+      const note = el('textarea', { maxLength: 2000 });
+      const body = el('div', null,
+        el('p', 'secondary', `${t.name}. ${ownerText(t)} stops being the owner and the task waits in the ${t.department_name || 'team'} queue until someone takes it or is assigned.`),
+        field('Note for the team (optional)', note, 'Added to the task as a comment.'));
+      return App.dialog({ title: `Put ${t.key} back in the queue`, body, actions: [{ label: 'Put back in the queue', primary: true, run: async (close) => {
+        const text = note.value.trim();
+        const r = await patch(t.id, { owner_user_id: null, ...(text ? { handover_note: text } : {}) });
+        close(true);
+        await refresh(describe(t, r.task, text ? ['the note was added as a comment'] : []));
+      } }] });
+    }
+    /** Resolves to true when the task was marked Blocked. */
+    function blockedDialog(t) {
+      say(null);
+      const reason = el('textarea', { maxLength: 1000 });
+      const body = el('div', null, el('p', 'secondary', t.name), field('What is it waiting for? (optional)', reason, 'Added to the task as a comment.'));
+      return App.dialog({ title: `Mark ${t.key} as Blocked`, body, actions: [{ label: 'Mark as Blocked', primary: true, run: async (close) => {
+        const text = reason.value.trim();
+        const r = await patch(t.id, { status: 'blocked', ...(text ? { blocked_reason: text } : {}) });
+        close(true);
+        await refresh(describe(t, r.task, text ? ['the reason was added as a comment'] : []));
+      } }] });
+    }
+
+    // ---- Reassign all open tickets of one person ------------------------------------------------
+    /* A leaver or someone on long leave: every open ticket they own, to one new owner or back to the
+       team queues. A dry run lists what would move (and what is skipped: tickets of a queue the caller
+       does not run); the checkboxes leave some out (task_ids). */
+    function bulkDialog(m) {
+      say(null);
+      const who = ownerChoices(el('select'), { others: true, first: 'Nobody: back to their team queues', skip: m.user_id, team: m.department_id });
+      const note = el('textarea', { maxLength: 2000 }), about = el('div', 'muted hint'), list = el('div', null, el('p', 'muted', 'Checking which tickets would move…'));
+      const body = el('div', null,
+        el('p', 'secondary', `Every open ticket ${m.full_name} owns moves at once: to one new owner, or back to the team queue of each ticket. Untick any that should stay with ${m.full_name}.`),
+        field('New owner', who), about, list,
+        field('Handover note (optional)', note, 'Added to each ticket that moves, as a comment.'));
+      const step = confirmStep(body, 'Reassign');
+      who.addEventListener('change', () => { step.reset(); about.textContent = aboutPerson(who.value); });
+      let preview = null;
+      App.org('/tasks/bulk-reassign', { method: 'POST', body: { from_user_id: m.user_id, to_user_id: null, dry_run: true } }).then((p) => {
+        preview = p;
+        put(clear(list),
+          p.tasks.length ? [el('p', null, `Would move (${p.tasks.length}):`), el('ul', 'picks', p.tasks.map((t) => el('li', null, el('label', null,
+            el('input', { type: 'checkbox', checked: true, value: t.id }),
+            el('span', null, `${t.key} ${t.name}`, el('span', 'secondary', ` · ${t.status_label} · ${t.department_name || '—'}` + (t.deadline ? ` · deadline ${App.fmtDay(t.deadline)}` : '')))))))]
+            : el('p', 'muted', `Nothing to move: ${m.full_name} owns no open ticket in a queue you run.`),
+          p.skipped.length ? [el('p', null, `Stay as they are (${p.skipped.length}):`), el('ul', null, p.skipped.map((s) => el('li', null, `${s.key} ${s.name}: ${s.reason}`)))] : null);
+      }, (e) => put(clear(list), el('p', { class: 'notice error', role: 'alert' }, 'Could not check the tickets: ' + e.message)));
+      return App.dialog({ title: `Reassign the open tickets of ${m.full_name}`, body, actions: [{ label: 'Reassign', primary: true, run: async (close) => {
+        if (!preview) throw new Error('Wait until the list of tickets is there.');
+        const ids = [...list.querySelectorAll('input[type="checkbox"]:checked')].map((c) => c.value);
+        if (!ids.length) throw new Error('Tick at least one ticket.');
+        const text = note.value.trim();
+        let r;
+        try {
+          r = await App.org('/tasks/bulk-reassign', { method: 'POST', body: { from_user_id: m.user_id, to_user_id: who.value || null, task_ids: ids,
+            ...(text ? { handover_note: text } : {}), ...(step.confirmed() ? { confirm: true } : {}) } });
+        } catch (e) {
+          if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
+          if (e.status === 409 && e.data && e.data.on_leave) markOnLeave(who);
+          throw e;
+        }
+        close(true);
+        await refresh(`Moved ${plural(r.moved, 'open ticket')} of ${r.from_name} ` + (r.to_name ? `to ${r.to_name}.` : 'back to their team queues.')
+          + (text && r.moved ? ' The handover note was added to each as a comment.' : '')
+          + (r.skipped.length ? ` Stayed as they are: ${r.skipped.map((s) => `${s.key} (${s.reason})`).join('; ')}.` : ''));
+      } }] });
+    }
+
+    // ---- Edit ---------------------------------------------------------------------------------
+    function editDialog(x) {
+      say(null);
+      const t = x.task, was = htmlToText(t.description_html);
+      const name = el('input', { type: 'text', value: t.name, maxLength: 250 });
+      const desc = el('textarea', { value: was, maxLength: 20000 });
+      const prio = App.options(el('select'), state.meta.priorities.map((p) => ({ value: p, label: PRIORITY[p] || p })), t.priority);
+      const start = el('input', { type: 'date', value: t.start_date || '' });
+      const deadline = el('input', { type: 'date', value: t.deadline || '' });
+      const reason = el('textarea', { maxLength: 1000 });
+      const team = App.options(el('select'), [...(t.department_id ? [] : [{ value: '', label: 'No team yet' }]), ...deptOptions()], t.department_id || '');
+      const reasonBox = field('Reason for changing the deadline', reason, 'Required: this task already has a deadline. The reason is added as a comment.');
+      const body = el('div', null,
+        field('Name', name),
+        field('Description', desc, 'Plain text. Formatting added in Plane is lost when you change the description here.'),
+        el('div', 'fields', field('Priority', prio), field('Start date', start), field('Deadline', deadline)),
+        reasonBox,
+        t.owner_user_id ? el('p', 'muted hint', `Team: ${t.department_name || '—'}. A task follows its owner's team; put it back in the queue (no owner) to send it to another team.`)
+          : field('Team', team, 'This task has no owner, so it can be sent to another team\'s queue.'));
+      const moved = () => !!t.deadline && (deadline.value || null) !== t.deadline;
+      const sync = () => reasonBox.classList.toggle('hidden', !moved());
+      deadline.addEventListener('input', sync);
+      deadline.addEventListener('change', sync);
+      sync();
+      return App.dialog({ title: `Edit ${t.key}`, body, actions: [{ label: 'Save', primary: true, run: async (close) => {
+        const b = {}, n = name.value.trim(), why = reason.value.trim();
+        if (!n) throw new Error('Type a name.');
+        if (n !== t.name) b.name = n;
+        if (desc.value.trim() !== was) b.description = desc.value.trim();
+        if (prio.value !== t.priority) b.priority = prio.value;
+        if ((start.value || null) !== (t.start_date || null)) b.start_date = start.value || null;
+        if ((deadline.value || null) !== (t.deadline || null)) {
+          if (moved() && !why) { reason.focus(); throw new Error('Give a reason for changing the deadline.'); }
+          b.deadline = deadline.value || null;
+          if (moved()) b.deadline_reason = why;
+        }
+        if (!t.owner_user_id && team.value && team.value !== t.department_id) b.department_id = team.value;
+        if (!Object.keys(b).length) throw new Error('Nothing was changed.');
+        let r;
+        try { r = await patch(t.id, b); }
+        catch (e) {
+          if (e.data && e.data.needs_reason) { reasonBox.classList.remove('hidden'); reason.focus(); }
+          throw e;
+        }
+        close(true);
+        await refresh(describe(t, r.task, ['description' in b ? 'description changed' : null, b.deadline_reason ? 'the reason was added as a comment' : null].filter(Boolean)));
+      } }] });
+    }
+
+    // ---- New task -----------------------------------------------------------------------------
+    function createDialog() {
+      if (state.creating) return null;
+      if (!canCreate()) { state.route.create = false; writeHash(true); say('Your role may not create tasks.', { error: true }); return null; }
+      const m = state.meta, r = state.route;
+      say(null);
+      const name = el('input', { type: 'text', maxLength: 250 });
+      const desc = el('textarea', { maxLength: 20000 });
+      const type = App.options(el('select'), [{ value: '', label: 'No type' }, ...m.types.map((t) => ({ value: t.id, label: t.name }))], typeById(r.type) ? r.type : '');
+      // anyone may be chosen: whom the caller may not assign to gets the ticket in their team queue ("routed")
+      const owner = ownerChoices(el('select'), { anyone: true, first: 'Nobody yet — goes to the team queue', team: me().department_id });
+      const team = App.options(el('select'), deptOptions());
+      const prio = App.options(el('select'), m.priorities.map((p) => ({ value: p, label: PRIORITY[p] || p })), 'none');
+      const start = el('input', { type: 'date' }), deadline = el('input', { type: 'date' });
+      const parent = App.options(el('select'), [{ value: '', label: 'None' }]);
+      const fillRecords = (records) => App.options(parent, [{ value: '', label: 'None' }, ...[...records]
+        .sort((a, b) => (b.open - a.open) || String(b.created_at).localeCompare(String(a.created_at)))
+        .map((x) => ({ value: x.id, label: `${x.key} ${x.name}` + (x.open ? '' : ` (${x.status_label})`) }))]);
+      loadRecords().then(fillRecords, () => null);
+      const typeHint = el('div', 'muted hint'), ownerHint = el('div', 'muted hint'), deadlineHint = el('div', 'muted hint');
+      const teamBox = field('Team', team, 'A task without an owner waits in this team\'s queue.');
+      const body = el('div', null,
+        field('Name', name),
+        field('Description', desc),
+        el('div', 'fields',
+          el('div', null, field('Type', type), typeHint),
+          el('div', null, field('Owner', owner), ownerHint),
+          teamBox,
+          field('Priority', prio),
+          field('Start date', start),
+          el('div', null, field('Deadline', deadline), deadlineHint),
+          field('Belongs to record (optional)', parent)));
+      const step = confirmStep(body, 'Create');
+      const touched = new Set();
+      const sync = () => {
+        const tt = typeById(type.value), p = personByUser(owner.value);
+        if (!touched.has(prio)) prio.value = tt ? tt.default_priority : 'none';
+        if (!touched.has(team)) team.value = (tt && deptById(tt.default_department_id) && tt.default_department_id) || me().department_id || team.options[0].value;
+        typeHint.textContent = (tt && tt.description) || '';
+        deadlineHint.textContent = tt && tt.turnaround_days !== null
+          ? `Leave it empty and it is set from the type: ${plural(tt.turnaround_days, 'working day')} after the start date (today when there is none).`
+          : 'No deadline is set unless you pick one.';
+        teamBox.classList.toggle('hidden', !!owner.value);
+        ownerHint.textContent = !p ? ''
+          : mayAssignTo(p) ? `${aboutPerson(owner.value)}. The task goes to that team.`
+          : `Your role may not assign to ${p.name} directly: the ticket will wait in the ${deptName(p.department_id)} team queue, and you follow it under Created by me.`;
+      };
+      prio.addEventListener('change', () => touched.add(prio));
+      team.addEventListener('change', () => touched.add(team));
+      type.addEventListener('change', sync);
+      owner.addEventListener('change', () => { step.reset(); sync(); });
+      sync();
+
+      state.creating = true;
+      state.route.create = true;
+      writeHash(true);
+      const shown = App.dialog({ title: 'New task', body, actions: [{ label: 'Create', primary: true, run: async (close) => {
+        const n = name.value.trim();
+        if (!n) { name.focus(); throw new Error('Type a name for the task.'); }
+        const b = { name: n, priority: prio.value };
+        if (desc.value.trim()) b.description = desc.value.trim();
+        if (type.value) b.type_id = type.value;
+        if (owner.value) b.owner_user_id = owner.value; else b.department_id = team.value;
+        if (start.value) b.start_date = start.value;
+        if (deadline.value) b.deadline = deadline.value;
+        if (parent.value) b.parent_id = parent.value;
+        if (step.confirmed()) b.confirm = true;
+        let res;
+        try { res = await App.org('/tasks', { method: 'POST', body: b }); }
+        catch (e) {
+          if (e.status === 409 && e.data && e.data.needs_confirm) { step.ask(e.message); return; }
+          if (e.status === 409 && e.data && e.data.on_leave) { markOnLeave(owner); sync(); }
+          throw e;
+        }
+        close(true);
+        const made = res.task, link = { label: `Open ${made.key}`, run: () => openTask(made.id) };
+        if (res.routed) { await refresh(`Created ${made.key} “${made.name}”. ${res.routed.message}`, { link }); return; }
+        await refresh(`Created ${made.key} “${made.name}”: ` + (made.owner_user_id ? `the owner is ${ownerText(made)}` : `it waits in the ${made.department_name || 'team'} queue`)
+          + (made.deadline ? `, deadline ${App.fmtDay(made.deadline)}.` : ', no deadline.'), { link });
+      } }] });
+      shown.then(() => { state.creating = false; state.route.create = false; writeHash(true); });
+      return shown;
+    }
+
+    // ---- New from an intake -------------------------------------------------------------------
+    function intakeDialog(tpl) {
+      say(null);
+      const inputs = tpl.fields.map((f) => [f, el('input', { type: 'text', maxLength: 2000, required: f.required })]);
+      const first = tpl.first_type_ids.map((id) => (typeById(id) || {}).name).filter(Boolean);
+      const body = el('div', null,
+        tpl.description ? el('p', 'secondary', tpl.description) : null,
+        el('p', 'muted', 'Creates a record' + (first.length ? ` and its first ${first.length === 1 ? 'task' : 'tasks'}: ${first.join(', ')}.` : '.')
+          + ' The first task goes to the lead of its team, or waits in that team\'s queue.'),
+        inputs.length ? inputs.map(([f, input]) => field(f.label + (f.required ? ' (required)' : ''), input)) : el('p', 'muted', 'This intake asks for nothing.'));
+      return App.dialog({ title: tpl.name, body, actions: [{ label: 'Create', primary: true, run: async (close) => {
+        const values = {};
+        for (const [f, input] of inputs) {
+          values[f.key] = input.value.trim();
+          if (f.required && !values[f.key]) { input.focus(); throw new Error(`${f.label} is required.`); }
+        }
+        const r = await App.org(`/intake-templates/${tpl.id}/submit`, { method: 'POST', body: { values } });
+        close(true);
+        const got = r.tasks.map((t) => `${t.key} “${t.name}”, ` + (t.owner_user_id ? `owner ${ownerText(t)}` : `nobody yet (it waits in the ${t.department_name || 'team'} queue)`)
+          + (t.deadline ? `, deadline ${App.fmtDay(t.deadline)}` : ''));
+        state.route.task = r.parent.id;                                           // open the new record: its panel lists the first tasks and who got them
+        writeHash();
+        syncDrawer();
+        await refresh(`Created the record ${r.parent.key} “${r.parent.name}”. ` + (got.length ? `${got.length === 1 ? 'First task' : 'First tasks'}: ${got.join('; ')}.` : 'It has no first task.'));
+      } }] });
+    }
+
+    // ---- start --------------------------------------------------------------------------------
+    function notReady(m) {
+      const missing = m.project && m.missing_statuses.length ? ` The Tasks project is there, but it lacks the status ${m.missing_statuses.join(', ')}.` : '';
+      put(clear($('gate')), el('p', null, 'Tasks are not set up in this workspace yet.' + missing),
+        m.me.is_admin ? el('p', null, 'You are a workspace admin: ', el('a', { href: '/admin' }, 'set up tasks on the Admin page'), '.')
+          : el('p', 'muted', 'A workspace admin sets them up on the Admin page.'));
+    }
+    async function init() {
+      const boot = await App.boot({ what: 'tasks' });
+      if (!boot) return;
+      try { await loadMeta(); }
+      catch (e) { $('gate').textContent = 'Could not load tasks: ' + e.message; return; }
+      if (!state.meta.ready) { notReady(state.meta); return; }
+      await loadFilters();
+      readHash();
+      await followFilter();
+      $('gate').classList.add('hidden');
+      $('app').classList.remove('hidden');
+      renderActions();
+      render();
+      window.addEventListener('hashchange', async () => {
+        if (location.hash === state.ownHash) { state.ownHash = null; return; }     // our own writeHash(), already drawn
+        state.ownHash = null;
+        readHash();
+        say(null);
+        await followFilter();
+        render();
+      });
+      $('tabs').addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = list[(at + step + list.length) % list.length];
+        next.focus();
+        next.click();
+      });
+    }
+    init();
+  </script>
+</body>
+</html>

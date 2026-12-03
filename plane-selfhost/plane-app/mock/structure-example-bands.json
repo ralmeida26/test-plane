@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "_comment": "A company that grades its jobs in bands. The ladder has eight steps called Band 8 (top) to Band 1, each with a salary limit, and the job titles on one band differ by department: Technology has Software Developer and Product Manager on Band 3 and their Senior versions on Band 4, Marketing has Copy Writer and Senior Copy Writer on the same two bands. 'level_term' is the company's word for a step of the ladder. Import it into an empty workspace on the Structure tab of /org, or with seed.py --structure. No people: add them on the People tab.",
+  "level_term": "Band",
+  "salary_currency": "USD",
+  "salary_period": "year",
+  "levels": [
+    { "name": "Band 8", "salary_min": 220000, "salary_max": 320000 },
+    { "name": "Band 7", "salary_min": 170000, "salary_max": 230000 },
+    { "name": "Band 6", "salary_min": 130000, "salary_max": 180000 },
+    { "name": "Band 5", "salary_min": 100000, "salary_max": 140000 },
+    { "name": "Band 4", "salary_min": 80000, "salary_max": 110000 },
+    { "name": "Band 3", "salary_min": 60000, "salary_max": 85000 },
+    { "name": "Band 2", "salary_min": 45000, "salary_max": 62000 },
+    { "name": "Band 1", "salary_min": 32000, "salary_max": 46000 }
+  ],
+  "departments": [
+    { "name": "Executive", "lead_role": "Chief Executive" },
+    { "name": "Technology", "lead_role": "Head of Technology" },
+    { "name": "Marketing", "lead_role": "Head of Marketing" },
+    { "name": "People", "lead_role": "Head of People" }
+  ],
+  "roles": [
+    { "name": "Chief Executive", "department": "Executive", "level": "Band 8", "reports_to": null },
+    { "name": "Head of Technology", "department": "Technology", "level": "Band 7", "reports_to": "Chief Executive" },
+    { "name": "Engineering Manager", "department": "Technology", "level": "Band 5", "reports_to": "Head of Technology" },
+    { "name": "Senior Software Developer", "department": "Technology", "level": "Band 4", "reports_to": "Engineering Manager" },
+    { "name": "Senior Product Manager", "department": "Technology", "level": "Band 4", "reports_to": "Head of Technology" },
+    { "name": "Software Developer", "department": "Technology", "level": "Band 3", "reports_to": "Engineering Manager" },
+    { "name": "Product Manager", "department": "Technology", "level": "Band 3", "reports_to": "Senior Product Manager" },
+    { "name": "Head of Marketing", "department": "Marketing", "level": "Band 6", "reports_to": "Chief Executive" },
+    { "name": "Senior Copy Writer", "department": "Marketing", "level": "Band 4", "reports_to": "Head of Marketing" },
+    { "name": "Copy Writer", "department": "Marketing", "level": "Band 3", "reports_to": "Senior Copy Writer" },
+    { "name": "Head of People", "department": "People", "level": "Band 6", "reports_to": "Chief Executive",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } },
+    { "name": "HR Partner", "department": "People", "level": "Band 3", "reports_to": "Head of People",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } }
+  ]
+}

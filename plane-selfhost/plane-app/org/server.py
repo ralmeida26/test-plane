@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Org chart API: serves the custom table `custom_org_chart` that lives in Plane's own Postgres.
+"""org-api: the custom API behind the company apps, served through Plane's proxy at /org/api/*.
 
-Runs as the `org-api` compose service (Plane's backend image, which has psycopg) and is reached
-through Plane's proxy at /org/api/*. Callers are identified by forwarding their Plane session
-cookie to Plane's `/api/users/me/`; permissions come from Plane's workspace_members table.
+Runs as the `org-api` compose service (Plane's backend image, which has psycopg). It keeps its own
+tables (`custom_*`, see schema.sql) in Plane's Postgres and reads Plane's tables next to them.
+Callers are identified by forwarding their Plane session cookie to Plane's `/api/users/me/`.
 
-  GET    /org/api/health
-  GET    /org/api/chart?workspace=<slug>             the chart, workspace members, and whether you can edit
-  POST   /org/api/people?workspace=<slug>            {user_id, manager_user_id|null, role, title}  (workspace admins)
-  DELETE /org/api/people/<user_id>?workspace=<slug>  remove a person; their reports move up to their manager
+This file is the HTTP layer only: it authenticates the caller, resolves the workspace, opens one
+transaction per request and dispatches to the handler registered for the path. The endpoints
+themselves are in the modules imported below; each module's docstring lists its routes.
+
+  GET /org/api/health        liveness, no sign-in needed
+  everything else            ?workspace=<slug> (defaults to the caller's first workspace)
 """
 
 import json
@@ -16,24 +18,27 @@ import logging
 import os
 import threading
 import time
-import uuid
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import error as urlerror
 from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 import psycopg
-from psycopg.rows import dict_row
+
+import clock  # noqa: F401  (registers its routes)
+import core
+from core import ApiError, Ctx, connect, dumps
+
+import home  # noqa: F401  (registers its routes)
+import notify  # noqa: F401  (registers its routes)
+import orgchart  # noqa: F401  (registers its routes)
+import rules
+import settings  # noqa: F401  (registers its routes)
+import tasks  # noqa: F401  (registers its routes)
+import tickets  # noqa: F401  (registers its routes)
 
 PLANE_API_URL = os.environ.get("PLANE_API_URL", "http://api:8000").rstrip("/")
 PORT = int(os.environ.get("PORT", "8080"))
-DSN = "host={} port={} dbname={} user={} password={}".format(
-    os.environ.get("PGHOST", "plane-db"), os.environ.get("POSTGRES_PORT", "5432"),
-    os.environ.get("PGDATABASE") or os.environ.get("POSTGRES_DB", "plane"),
-    os.environ.get("POSTGRES_USER", "plane"), os.environ.get("POSTGRES_PASSWORD", "plane"))
-ROLES = ("executive", "manager", "individual_contributor")
-ADMIN_ROLE = 20
 AUTH_CACHE_SECONDS = 30
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -41,56 +46,11 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("org")
 
 
-# --------------------------------------------------------------------------- database
-
-def connect():
-    return psycopg.connect(DSN, row_factory=dict_row)
-
-
 def ensure_schema():
     with open(os.path.join(HERE, "schema.sql"), encoding="utf-8") as fh:
         ddl = fh.read()
     with connect() as conn:
         conn.execute(ddl)
-
-
-def jsonable(value):
-    if isinstance(value, dict):
-        return {k: jsonable(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [jsonable(v) for v in value]
-    if isinstance(value, uuid.UUID):
-        return str(value)
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return value
-
-
-def workspace_by_slug(conn, slug):
-    return conn.execute("SELECT id, slug, name FROM workspaces WHERE slug = %s AND deleted_at IS NULL", (slug,)).fetchone()
-
-
-def membership(conn, workspace_id, user_id):
-    return conn.execute(
-        "SELECT role FROM workspace_members WHERE workspace_id = %s AND member_id = %s AND is_active AND deleted_at IS NULL",
-        (workspace_id, user_id)).fetchone()
-
-
-def chart_rows(conn, workspace_id):
-    return conn.execute(
-        """SELECT c.user_id, c.manager_user_id, c.role, c.title, c.updated_at,
-                  u.display_name, u.first_name, u.last_name
-             FROM custom_org_chart c JOIN users u ON u.id = c.user_id
-            WHERE c.workspace_id = %s
-            ORDER BY lower(u.display_name)""", (workspace_id,)).fetchall()
-
-
-def member_rows(conn, workspace_id):
-    return conn.execute(
-        """SELECT u.id AS user_id, u.display_name, u.first_name, u.last_name, wm.role AS workspace_role
-             FROM workspace_members wm JOIN users u ON u.id = wm.member_id
-            WHERE wm.workspace_id = %s AND wm.is_active AND wm.deleted_at IS NULL AND NOT u.is_bot
-            ORDER BY lower(u.display_name)""", (workspace_id,)).fetchall()
 
 
 # --------------------------------------------------------------------------- Plane auth
@@ -128,14 +88,14 @@ def plane_user(cookie, host):
 # --------------------------------------------------------------------------- HTTP
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "plane-org/1.0"
+    server_version = "plane-org/2.0"
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
         log.info("%s " + fmt, self.client_address[0], *args)
 
     def send_json(self, code, payload):
-        body = json.dumps(jsonable(payload)).encode("utf-8")
+        body = dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -153,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if length < 0 or length > 65536:
+        if length < 0 or length > 1048576:
             self.close_connection = True
             self.send_json(413 if length > 0 else 400, {"error": "bad Content-Length"})
             return None
@@ -177,157 +137,103 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return user
 
-    def context(self, query, user, conn):
-        """Resolve the workspace and the caller's membership; sends the error response itself."""
-        slug = (query.get("workspace") or ["departments"])[0]
-        ws = workspace_by_slug(conn, slug)
-        if not ws:
-            self.send_json(404, {"error": f"No workspace '{slug}'"})
-            return None
-        m = membership(conn, ws["id"], user["id"])
-        if not m:
-            self.send_json(403, {"error": f"You are not a member of the {ws['name']} workspace"})
-            return None
-        return ws, m["role"]
-
-    # routes ---------------------------------------------------------------------
-    def do_GET(self):
+    def dispatch(self, method):
         url = urlparse.urlsplit(self.path)
-        query = urlparse.parse_qs(url.query)
         path = url.path.rstrip("/") or "/"
-        if path == "/org/api/health":
-            return self.send_json(200, {"ok": True})
-        if path != "/org/api/chart":
-            return self.send_json(404, {"error": "not found"})
-        user = self.require_user()
-        if not user:
-            return
-        with connect() as conn:
-            ctx = self.context(query, user, conn)
-            if not ctx:
-                return
-            ws, role = ctx
-            return self.send_json(200, {
-                "workspace": ws, "can_edit": role == ADMIN_ROLE, "me": user["id"],
-                "people": chart_rows(conn, ws["id"]), "members": member_rows(conn, ws["id"]),
-            })
-
-    def do_POST(self):
-        url = urlparse.urlsplit(self.path)
-        query = urlparse.parse_qs(url.query)
         raw = self.read_body()
         if raw is None:
             return
-        if url.path.rstrip("/") != "/org/api/people":
-            return self.send_json(404, {"error": "not found"})
-        if not self.same_origin():
+        if path == "/org/api/health" and method == "GET":
+            return self.send_json(200, {"ok": True})
+        match = handler = flags = None
+        known_path = False
+        for m, regex, fn, fl in core.ROUTES:
+            found = regex.match(path)
+            if found:
+                known_path = True
+                if m == method:
+                    match, handler, flags = found, fn, fl
+                    break
+        if not handler:
+            return self.send_json(405 if known_path else 404, {"error": "method not allowed" if known_path else "not found"})
+        if method != "GET" and not self.same_origin():
             return self.send_json(403, {"error": "origin not allowed"})
-        user = self.require_user()
-        if not user:
-            return
-        try:
-            body = json.loads(raw.decode("utf-8")) if raw else {}
-            if not isinstance(body, dict):
-                raise ValueError
-        except (ValueError, UnicodeDecodeError):
-            return self.send_json(400, {"error": "body must be a JSON object"})
-        try:
-            person = uuid.UUID(str(body.get("user_id")))
-            manager = uuid.UUID(str(body["manager_user_id"])) if body.get("manager_user_id") else None
-        except (ValueError, TypeError):
-            return self.send_json(400, {"error": "user_id and manager_user_id must be UUIDs"})
-        role = body.get("role")
-        if role not in ROLES:
-            return self.send_json(400, {"error": f"role must be one of {', '.join(ROLES)}"})
-        title = (body.get("title") or "").strip()[:255] or None
-        if manager == person:
-            return self.send_json(400, {"error": "Someone cannot report to themselves"})
-
-        with connect() as conn:
-            ctx = self.context(query, user, conn)
-            if not ctx:
+        query = {k: v[0] for k, v in urlparse.parse_qs(url.query).items()}
+        body = {}
+        if raw:
+            try:
+                body = json.loads(raw.decode("utf-8"))
+                if not isinstance(body, dict):
+                    raise ValueError
+            except (ValueError, UnicodeDecodeError):
+                return self.send_json(400, {"error": "body must be a JSON object"})
+        user = None
+        if flags["auth"]:
+            user = self.require_user()
+            if not user:
                 return
-            ws, caller_role = ctx
-            if caller_role != ADMIN_ROLE:
-                return self.send_json(403, {"error": "Only workspace admins can change the org chart"})
-            if not membership(conn, ws["id"], person):
-                return self.send_json(400, {"error": "That person is not a member of the workspace"})
-            rows = {r["user_id"]: r for r in chart_rows(conn, ws["id"])}
-            if manager:
-                if manager not in rows:
-                    return self.send_json(400, {"error": "The manager must already be in the org chart"})
-                cur, seen = manager, set()
-                while cur and cur not in seen:
-                    if cur == person:
-                        return self.send_json(400, {"error": "That would create a reporting loop"})
-                    seen.add(cur)
-                    cur = rows[cur]["manager_user_id"] if cur in rows else None
-            row = conn.execute(
-                """INSERT INTO custom_org_chart (workspace_id, user_id, manager_user_id, role, title)
-                   VALUES (%s, %s, %s, %s, %s)
-                   ON CONFLICT (workspace_id, user_id) DO UPDATE
-                      SET manager_user_id = EXCLUDED.manager_user_id, role = EXCLUDED.role,
-                          title = EXCLUDED.title, updated_at = now()
-                   RETURNING user_id, manager_user_id, role, title, updated_at""",
-                (ws["id"], person, manager, role, title)).fetchone()
-            conn.commit()
-            return self.send_json(200, {"person": row})
+        try:
+            with connect() as conn:
+                ws = role = None
+                if flags["auth"]:
+                    slug = query.get("workspace")
+                    ws = core.workspace_by_slug(conn, slug) if slug else core.first_workspace_of(conn, user["id"])
+                    if not ws:
+                        return self.send_json(404, {"error": f"No workspace '{slug}'" if slug else "Your account is not in any workspace yet"})
+                    m = core.membership(conn, ws["id"], user["id"])
+                    if not m:
+                        return self.send_json(403, {"error": f"You are not a member of the {ws['name']} workspace"})
+                    role = m["role"]
+                ctx = Ctx(conn, user, ws, role, query, body, match.groupdict(),
+                          cookie=self.headers.get("Cookie"), host=self.headers.get("Host"), headers=self.headers)
+                try:
+                    result = handler(ctx)
+                except ApiError as exc:
+                    conn.rollback()
+                    return self.send_json(exc.code, {"error": exc.message, **exc.extra})
+                conn.commit()
+                code, payload = result if isinstance(result, tuple) else (200, result)
+                return self.send_json(code, payload)
+        except psycopg.Error as exc:
+            log.exception("database error on %s %s", method, path)
+            return self.send_json(500, {"error": "Database error: " + str(exc).splitlines()[0]})
+        except Exception as exc:  # noqa: BLE001  (the service must answer, whatever went wrong)
+            log.exception("unhandled error on %s %s", method, path)
+            return self.send_json(500, {"error": f"Internal error: {type(exc).__name__}"})
+
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def do_PATCH(self):
+        self.dispatch("PATCH")
+
+    def do_PUT(self):
+        self.dispatch("PUT")
 
     def do_DELETE(self):
-        url = urlparse.urlsplit(self.path)
-        query = urlparse.parse_qs(url.query)
-        if self.read_body() is None:
-            return
-        parts = url.path.rstrip("/").split("/")
-        if len(parts) != 5 or parts[1:4] != ["org", "api", "people"]:
-            return self.send_json(404, {"error": "not found"})
-        if not self.same_origin():
-            return self.send_json(403, {"error": "origin not allowed"})
-        try:
-            person = uuid.UUID(parts[4])
-        except ValueError:
-            return self.send_json(400, {"error": "user_id must be a UUID"})
-        user = self.require_user()
-        if not user:
-            return
-        with connect() as conn:
-            ctx = self.context(query, user, conn)
-            if not ctx:
-                return
-            ws, caller_role = ctx
-            if caller_role != ADMIN_ROLE:
-                return self.send_json(403, {"error": "Only workspace admins can change the org chart"})
-            row = conn.execute("SELECT manager_user_id FROM custom_org_chart WHERE workspace_id = %s AND user_id = %s",
-                               (ws["id"], person)).fetchone()
-            if not row:
-                return self.send_json(404, {"error": "That person is not in the org chart"})
-            moved = conn.execute(
-                "UPDATE custom_org_chart SET manager_user_id = %s, updated_at = now() WHERE workspace_id = %s AND manager_user_id = %s",
-                (row["manager_user_id"], ws["id"], person)).rowcount
-            conn.execute("DELETE FROM custom_org_chart WHERE workspace_id = %s AND user_id = %s", (ws["id"], person))
-            conn.commit()
-            return self.send_json(200, {"removed": person, "reports_moved": moved})
-
-    def reject_method(self):
-        if self.read_body() is None:
-            return
-        self.send_json(405, {"error": "method not allowed"})
-
-    do_PUT = do_PATCH = reject_method
+        self.dispatch("DELETE")
 
 
 def serve():
-    for attempt in range(30):
+    for attempt in range(60):
         try:
             ensure_schema()
             break
         except psycopg.OperationalError as exc:
             log.warning("database not ready (%s); retrying", exc)
             time.sleep(2)
+        except psycopg.errors.UndefinedTable as exc:
+            # Plane's own tables are created by the migrator on a first start; wait for it.
+            log.warning("Plane's schema is not migrated yet (%s); retrying", str(exc).splitlines()[0])
+            time.sleep(3)
     else:
-        raise SystemExit("could not reach Postgres")
+        raise SystemExit("could not prepare the database")
+    rules.start()
     httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    log.info("org-api listening on :%d, plane=%s", PORT, PLANE_API_URL)
+    log.info("org-api listening on :%d, plane=%s, %d routes", PORT, PLANE_API_URL, len(core.ROUTES))
     httpd.serve_forever()
 
 

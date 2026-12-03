@@ -4,334 +4,575 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clock in / out</title>
+  <link rel="stylesheet" href="/apps/lib.css">
   <style>
-    :root {
-      color-scheme: light dark;
-      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
-      --line: #e1e0d9; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --good: #006300; --critical: #d03b3b;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root { --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #2c2c2a;
-              --border: rgba(255,255,255,0.10); --accent: #3987e5; --good: #0ca30c; }
-    }
-    /* Forced by ?theme= when embedded in Plane (Plane's theme wins over the system one). */
-    html[data-theme="light"] {
-      color-scheme: light;
-      --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
-      --line: #e1e0d9; --border: rgba(11,11,11,0.10); --accent: #2a78d6; --good: #006300; --critical: #d03b3b;
-    }
-    html[data-theme="dark"] { color-scheme: dark; --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --line: #2c2c2a; --border: rgba(255,255,255,0.10); --accent: #3987e5; --good: #0ca30c; }
-
-    * { box-sizing: border-box; }
-    html, body { margin: 0; background: var(--page); color: var(--ink);
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.45; }
-    a { color: var(--accent); }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1.25rem; padding: 1.25rem 1.5rem 0; }
-    header h1 { font-size: 1.25rem; margin: 0; font-weight: 600; }
-    header nav { margin-left: auto; display: flex; gap: 1rem; font-size: 0.9rem; flex-wrap: wrap; }
-    main { max-width: 60rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid; gap: 1rem; }
-    body.embed header { display: none; }
-    body.embed main { max-width: none; padding: 0.75rem 1.25rem 2rem; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.25rem 1.5rem; }
-    .card h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 0.75rem; font-weight: 600; }
-    .muted { color: var(--muted); } .secondary { color: var(--ink-2); }
+    /* Page-specific only; tokens, cards, tabs, tables, badges and dialogs are in /apps/lib.css. */
+    .tabs { margin-bottom: 1rem; }
+    .toolbar label { margin: 0; }
+    .toolbar .pick { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+    .hint { padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--accent-soft); margin: 0 0 1rem; }
+    .warning { padding: 0.7rem 1rem; border: 1px solid var(--warn); border-left-width: 4px; border-radius: 10px; background: var(--warn-soft); margin: 1rem 0 0; }
+    .warning p { margin: 0.3rem 0 0; }
     .status-row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 2rem; }
-    .status { display: flex; align-items: center; gap: 0.6rem; }
-    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
-    .dot.in { background: var(--good); }
-    .status strong { font-size: 1.35rem; font-weight: 600; }
-    .actions { display: flex; gap: 0.6rem; margin-left: auto; }
-    button { font: inherit; font-weight: 600; padding: 0.6rem 1.1rem; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--surface); color: var(--ink); cursor: pointer; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .notice { margin-top: 0.75rem; font-size: 0.9rem; min-height: 1.2em; }
-    .notice.error { color: var(--critical); }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; }
+    .status { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+    .status .dot { width: 0.8rem; height: 0.8rem; flex: none; }
+    .status strong { display: block; font-size: 1.35rem; font-weight: 600; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-left: auto; }
+    .actions button { padding: 0.7rem 1.5rem; font-size: 1.05rem; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 1rem; margin: 1rem 0 0; }
     .stat .label { font-size: 0.85rem; color: var(--ink-2); }
-    .stat .value { font-size: 1.6rem; font-weight: 600; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
-    th, td { text-align: left; padding: 0.5rem 0.4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { font-weight: 600; color: var(--ink-2); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
-    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    .tag { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; border: 1px solid var(--border); }
-    .tag.in { color: var(--good); } .tag.out { color: var(--ink-2); }
-    .hidden { display: none !important; }
-    .center { text-align: center; padding: 3rem 1rem; }
-    .foot { font-size: 0.85rem; color: var(--muted); margin: 0.75rem 0 0; }
+    .stat .value { font-size: 1.05rem; font-weight: 600; }
+    .stat .value.big { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+    .stat .note, td .sub, th .sub { display: block; font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+    td.nowrap { white-space: nowrap; }
+    td.fixnote { max-width: 26rem; }
+    td.fixnote:not(:empty) { min-width: 14rem; }
+    td.why { min-width: 12rem; }
+    td .badge + .badge, td .badge + .sub { margin-top: 0.2rem; }
+    tbody th, tfoot th { color: var(--ink); font-size: inherit; font-weight: 400; text-transform: none; letter-spacing: 0; }
+    tfoot th, tfoot td { font-weight: 600; border-top: 2px solid var(--border); border-bottom: 0; }
+    button.link[aria-expanded]::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--muted); }
+    button.link[aria-expanded="true"]::before { content: '▾'; }
+    tr.detail > td { background: var(--page); padding: 0.4rem 0.8rem 0.9rem 1.5rem; }
+    table.days { width: auto; min-width: 100%; margin-top: 0.25rem; }
+    table.days td, table.days th { white-space: nowrap; }
+    .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; }
+    .section-head h2 { margin: 0; }
+    .section-head .spacer { flex: 1; }
+    #said:focus { outline: none; }
+    .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.25rem; margin: 0.5rem 0 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; }
+    dialog .fields { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
   </style>
 </head>
 <body>
-  <header>
-    <h1>Clock in / out</h1>
-    <span class="secondary" id="who"></span>
-    <nav><a href="/blank">Analytics</a><a href="/approvals">Approvals</a><a href="/leave">Leave</a><a href="/okrs">OKRs</a><a href="/" id="attendance-link">Plane</a><a href="/" id="departments-link" class="hidden">Departments</a></nav>
-  </header>
+  <header class="app"><h1>Clock in / out</h1><span class="secondary" id="who"></span><nav id="nav" data-here="clock"></nav></header>
 
   <main>
     <section class="card center" id="gate">Loading…</section>
-
-    <section class="card hidden" id="me-card">
-      <h2>You</h2>
-      <div class="status-row">
-        <div class="status"><span class="dot" id="dot"></span><div><strong id="status-text">—</strong><div class="secondary" id="status-sub"></div></div></div>
-        <div class="actions">
-          <button class="primary" id="btn-in">Clock in</button>
-          <button id="btn-out">Clock out</button>
-        </div>
-      </div>
-      <div class="notice" id="notice"></div>
-      <div class="stats" style="margin-top:1rem">
-        <div class="stat"><div class="label">Department</div><div class="value" style="font-size:1.05rem" id="dept">—</div></div>
-        <div class="stat"><div class="label">Hours today</div><div class="value" id="hours-today">—</div></div>
-        <div class="stat"><div class="label">Last clock in</div><div class="value" style="font-size:1.05rem" id="last-in">—</div></div>
-        <div class="stat"><div class="label">Last clock out</div><div class="value" style="font-size:1.05rem" id="last-out">—</div></div>
-      </div>
-    </section>
-
-    <section class="card hidden" id="history-card">
-      <h2>Your shifts</h2>
-      <table><thead><tr><th>Date</th><th>Clock in</th><th>Clock out</th><th class="num">Hours</th><th>In Plane</th></tr></thead><tbody id="history"></tbody></table>
-      <p class="muted" id="history-empty" style="margin:0.5rem 0 0">No shifts yet.</p>
-      <p class="foot">Each shift is a work item in the Attendance project: its creation time is the clock in, and moving it to Done records the clock out.</p>
-    </section>
-
-    <section class="card hidden" id="team-card">
-      <h2>Everyone's latest clock in and out</h2>
-      <table><thead><tr><th>Person</th><th>Department</th><th>Last clock in</th><th>Last clock out</th><th>Now</th></tr></thead><tbody id="team"></tbody></table>
+    <section class="card hidden" id="app">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Clock views"></div>
+      <div id="panel" role="tabpanel"></div>
+      <p class="foot">Each shift is a work item in the Attendance project: its creation time is the clock in, and moving it to Done records the clock out. The rules (one open shift per person, the flag on a shift left open, a manager's fix, hours and long gaps) run in the <code>org-api</code> service. <a id="plane-link" href="/" target="_top">Attendance in Plane</a></p>
     </section>
   </main>
 
+  <script src="/apps/lib.js"></script>
   <script>
-    // ---- helpers ---------------------------------------------------------
-    const $ = (id) => document.getElementById(id);
-    const PARAMS = new URLSearchParams(location.search);
-    const EMBED = PARAMS.get('embed') === '1';
-    const WANTED_WORKSPACE = PARAMS.get('workspace') || (() => { try { return localStorage.getItem('plane-apps.workspace'); } catch { return null; } })();
-    if (PARAMS.get('theme')) document.documentElement.dataset.theme = PARAMS.get('theme');
-    if (EMBED) {
-      document.body.classList.add('embed');
-      // Inside Plane's page area: links to Plane itself leave the frame instead of nesting Plane in Plane.
-      document.addEventListener('click', (e) => {
-        const a = e.target.closest('a[href]'); if (!a || a.target) return;
-        const u = new URL(a.href, location.href);
-        if (u.origin === location.origin && !(u.pathname === location.pathname && u.hash)) a.target = '_top';
-      }, true);
-    }
-    const orderWorkspaces = (list) => list.sort((a, b) => (b.slug === WANTED_WORKSPACE) - (a.slug === WANTED_WORKSPACE));
-    const rememberWorkspace = (ws) => { try { localStorage.setItem('plane-apps.workspace', ws.slug); } catch {} };
-    const asList = (d) => Array.isArray(d) ? d : (d && d.results) || [];
-    async function api(url, opts = {}) {
-      const headers = { Accept: 'application/json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) };
-      const res = await fetch(url, { credentials: 'same-origin', ...opts, headers });
-      const text = await res.text();
-      let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      if (!res.ok) {
-        const msg = (data && (data.error || data.detail)) || (Array.isArray(data) ? data.join(', ') : null) || ('HTTP ' + res.status);
-        const e = new Error(msg); e.status = res.status; e.data = data; throw e;
-      }
-      return data;
-    }
-    const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }) : '—';
-    const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—';
-    const fmtDateTime = (iso) => iso ? `${fmtDate(iso)} ${fmtTime(iso)}` : '—';
-    const fmtHours = (ms) => { const h = Math.floor(ms / 3.6e6), m = Math.round((ms % 3.6e6) / 6e4); return `${h}h ${String(m).padStart(2, '0')}m`; };
-    const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const sameDay = (iso, ref) => { const a = new Date(iso); return a.getFullYear() === ref.getFullYear() && a.getMonth() === ref.getMonth() && a.getDate() === ref.getDate(); };
+    const { $, el, clear } = App;
 
-    // ---- Plane lookups ------------------------------------------------------
-    async function findContext() {
-      const workspaces = asList(await api('/api/users/me/workspaces/'));
-      orderWorkspaces(workspaces);
-      for (const ws of workspaces) {
-        let projects;
-        try { projects = asList(await api(`/api/workspaces/${ws.slug}/projects/`)); } catch { continue; }
-        const attendance = projects.find((p) => p.identifier === 'ATT');
-        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance, departments: projects.find((p) => p.identifier === 'DEPT') || null }; }
-      }
-      return null;
+    const TABS = [['me', 'My clock'], ['team', 'Who is in'], ['hours', 'Hours'], ['gaps', 'Long gaps']];
+    const MANAGER_TABS = new Set(['team', 'gaps']);
+    const RANGES = [['week', 'This week'], ['4w', 'Last 4 weeks'], ['3m', 'Last 3 months'], ['custom', 'Custom…']];
+    const STATES = { in: ['In', 'good'], out: ['Out', ''], on_leave: ['On approved leave', 'accent'], not_in: ['Not yet in', 'warn'] };
+    const MY_SHIFT_DAYS = 60;                  // how far back /clock/me looks for "my shifts" (clock.py: my_state)
+
+    const state = {
+      me: null, meAt: 0, busy: false,          // the last /clock/me response and when it came
+      tab: 'me', dept: '', person: null, range: '4w', from: '', to: '', ownHash: null,
+      expanded: new Set(),                     // Hours: the people whose days are shown
+      said: null,                              // {text, error, focus}: the result of the last action, shown until the next one
+      focusNext: null,                         // id to focus after the next render
+    };
+    /** What each view last loaded: {data, error, loading, tag, seq, at}. */
+    const views = { team: {}, shifts: {}, hours: {}, gaps: {} };
+
+    // ---- small helpers ----------------------------------------------------------------------
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+    const trail = (names) => (names && names.length ? names.join(' › ') : '—');
+    const put = (parent, ...kids) => { for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) parent.append(k); return parent; };
+    /** Hours as the server gives them (8.5) → "8 h 30 min". */
+    const fmtH = (hours) => App.fmtHours((Number(hours) || 0) * 3600000);
+    const hoursOrDash = (hours) => (hours ? fmtH(hours) : '—');
+    const localDay = (iso) => App.isoDay(new Date(iso));
+    /** A moment: the time alone when it is today, the date and time otherwise. */
+    const when = (iso) => (!iso ? '—' : localDay(iso) === state.me.today ? App.fmtTime(iso) : App.fmtDateTime(iso));
+    const shortDay = (day) => App.parseDay(day).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+    const itemLink = (key) => el('a', { href: `/${App.state.workspace.slug}/browse/${key}/`, target: '_top' }, key);
+    const myUserId = () => App.state.who && App.state.who.user_id;
+    /** A workspace admin may fix a shift after the fix_days window too (clock.py: fix_shift). */
+    const isAdmin = () => !!(App.state.who && App.state.who.is_admin);
+    /** "for 7 days after it started", and who may fix it after that. */
+    const fixWindow = (days) => `for ${plural(days, 'day')} after the shift started; after that only a workspace admin can fix it`;
+
+    function table(heads, rows, empty, foot) {
+      const th = (h) => (typeof h === 'string' ? el('th', { scope: 'col' }, h) : el('th', { scope: 'col', class: h.cls, title: h.title }, h.label));
+      const body = el('tbody', null, rows.length ? rows : el('tr', null, el('td', { colSpan: heads.length, class: 'muted' }, empty || 'Nothing to show.')));
+      return el('div', 'scroll-x', el('table', null, el('thead', null, el('tr', null, heads.map(th))), body, foot ? el('tfoot', null, foot) : null));
     }
-    async function fetchAllIssues(slug, projectId, query = '') {
-      let cursor = '100:0:0', items = [];
-      for (let i = 0; i < 100; i++) {
-        const page = await api(`/api/workspaces/${slug}/projects/${projectId}/issues/?per_page=100&cursor=${cursor}${query}`);
-        items = items.concat(asList(page));
-        if (!page.next_page_results) break;
-        cursor = page.next_cursor;
-      }
-      return items;
+    const section = (title, ...kids) => put(el('section', 'section'), el('h2', null, title), ...kids);
+    /** The result line of the last action; focused once so that it is read out and Tab goes on from there. */
+    function saidNode() {
+      const m = state.said;
+      return el('div', { class: 'notice' + (m && m.error ? ' error' : ''), id: 'said', role: 'status', tabIndex: -1 }, m ? m.text : '');
     }
-    async function fetchStates(slug, projectId) {
-      const states = asList(await api(`/api/workspaces/${slug}/projects/${projectId}/states/`));
-      const pick = (g) => states.filter((s) => s.group === g).sort((a, b) => (a.sequence || 0) - (b.sequence || 0))[0];
-      return { started: pick('started'), completed: pick('completed') };
-    }
-    async function fetchDepartmentIndex(slug, projectId) {
-      const items = await fetchAllIssues(slug, projectId);
-      const byId = new Map(items.map((i) => [i.id, i]));
-      const path = (i) => (i.parent_id && byId.get(i.parent_id)) ? path(byId.get(i.parent_id)) + ' › ' + i.name : i.name;
-      const byPerson = new Map();
-      for (const i of items) for (const uid of (i.assignee_ids || [])) {
-        if (!byPerson.has(uid)) byPerson.set(uid, []);
-        byPerson.get(uid).push(path(i));
-      }
-      for (const [uid, list] of byPerson) byPerson.set(uid, list.filter((p) => !list.some((q) => q !== p && q.startsWith(p + ' › '))));
-      return byPerson;
-    }
-    async function fetchMembers(slug) {
-      const people = new Map();
-      for (const r of asList(await api(`/api/workspaces/${slug}/members/`))) {
-        const m = (r && typeof r.member === 'object') ? r.member : null;
-        if (!m || m.is_bot) continue;
-        people.set(m.id, m.display_name || [m.first_name, m.last_name].filter(Boolean).join(' ') || m.id);
-      }
-      return people;
+    /** Writes "could not load" or "Loading…" for a view that has nothing to show yet; true when it did. */
+    function pending(panel, v, what) {
+      if (v.error) { panel.append(el('p', { class: 'notice error', role: 'alert' }, `Could not load ${what}: ${v.error}`)); return true; }
+      if (!v.data) { panel.append(el('p', 'muted', 'Loading…')); return true; }
+      return false;
     }
 
-    // ---- shifts: one Attendance work item each ------------------------------
-    function toShift(i) {
-      const outAt = i.completed_at || null;
-      return { id: i.id, person: (i.assignee_ids && i.assignee_ids[0]) || i.created_by, name: i.name,
-               inAt: i.created_at, outAt, open: !outAt && i.state__group === 'started', sequence: i.sequence_id };
-    }
-    function summarize(shifts) {
-      const per = new Map();
-      for (const s of shifts) {
-        if (!per.has(s.person)) per.set(s.person, { lastIn: null, lastOut: null, open: null, shifts: [] });
-        const p = per.get(s.person);
-        p.shifts.push(s);
-        if (!p.lastIn || s.inAt > p.lastIn) p.lastIn = s.inAt;
-        if (s.outAt && (!p.lastOut || s.outAt > p.lastOut)) p.lastOut = s.outAt;
-        if (s.open && (!p.open || s.inAt > p.open.inAt)) p.open = s;
-      }
-      for (const p of per.values()) p.shifts.sort((a, b) => (a.inAt < b.inAt ? 1 : -1));
-      return per;
-    }
-
-    // ---- state + render ----------------------------------------------------
-    let me = null, ctx = null, states = null, deptIndex = new Map(), memberNames = new Map();
-
-    function setNotice(text, isError) { const n = $('notice'); n.textContent = text || ''; n.classList.toggle('error', !!isError); }
-    const browseUrl = (s) => `/${ctx.workspace.slug}/browse/${ctx.attendance.identifier}-${s.sequence}/`;
-
-    function renderMe(mine) {
-      const open = mine ? mine.open : null;
-      $('dot').classList.toggle('in', !!open);
-      if (open) { $('status-text').textContent = 'Clocked in'; $('status-sub').textContent = 'since ' + fmtDateTime(open.inAt); }
-      else if (mine && mine.lastOut) { $('status-text').textContent = 'Clocked out'; $('status-sub').textContent = 'at ' + fmtDateTime(mine.lastOut); }
-      else { $('status-text').textContent = 'Not clocked in yet'; $('status-sub').textContent = 'No shifts recorded for you.'; }
-      $('btn-in').disabled = !!open;
-      $('btn-out').disabled = !open;
-      $('last-in').textContent = fmtDateTime(mine && mine.lastIn);
-      $('last-out').textContent = fmtDateTime(mine && mine.lastOut);
-
-      const now = new Date();
-      let total = 0;
-      for (const s of (mine ? mine.shifts : [])) if (sameDay(s.inAt, now)) total += (s.outAt ? new Date(s.outAt) : now) - new Date(s.inAt);
-      $('hours-today').textContent = fmtHours(Math.max(total, 0));
-
-      const body = $('history'); body.textContent = '';
-      for (const s of (mine ? mine.shifts : []).slice(0, 30)) {
-        const tr = document.createElement('tr');
-        const cells = [fmtDate(s.inAt), fmtTime(s.inAt), s.outAt ? fmtTime(s.outAt) : (s.open ? 'still clocked in' : '—')];
-        for (const t of cells) { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); }
-        const h = document.createElement('td'); h.className = 'num'; h.textContent = s.outAt ? fmtHours(new Date(s.outAt) - new Date(s.inAt)) : '—'; tr.appendChild(h);
-        const l = document.createElement('td'); const a = document.createElement('a'); a.href = browseUrl(s); a.textContent = `${ctx.attendance.identifier}-${s.sequence}`; l.appendChild(a); tr.appendChild(l);
-        body.appendChild(tr);
-      }
-      $('history-empty').classList.toggle('hidden', !!(mine && mine.shifts.length));
-    }
-
-    function renderTeam(per) {
-      const body = $('team'); body.textContent = '';
-      const ids = new Set([...memberNames.keys(), ...per.keys()]);
-      const rows = [...ids].map((id) => ({ id, name: memberNames.get(id) || id, ...(per.get(id) || { lastIn: null, lastOut: null, open: null }) }));
-      rows.sort((a, b) => a.name.localeCompare(b.name));
-      for (const r of rows) {
-        const tr = document.createElement('tr');
-        const cells = [r.name, (deptIndex.get(r.id) || ['—']).join(', '), fmtDateTime(r.lastIn), fmtDateTime(r.lastOut)];
-        for (const t of cells) { const td = document.createElement('td'); td.textContent = t; tr.appendChild(td); }
-        const td = document.createElement('td'); const s = document.createElement('span');
-        s.className = 'tag ' + (r.open ? 'in' : 'out');
-        s.textContent = r.open ? 'Clocked in' : (r.lastIn ? 'Clocked out' : 'Never clocked');
-        td.appendChild(s); tr.appendChild(td);
-        body.appendChild(tr);
-      }
-    }
-
-    async function refresh() {
-      const issues = await fetchAllIssues(ctx.workspace.slug, ctx.attendance.id, '&order_by=-created_at');
-      const per = summarize(issues.map(toShift));
-      renderMe(per.get(me.id) || null);
-      renderTeam(per);
-      return per;
-    }
-
-    async function clock(type) {
-      setNotice('');
-      $('btn-in').disabled = $('btn-out').disabled = true;
-      const base = `/api/workspaces/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
-      const now = new Date();
+    // ---- data ---------------------------------------------------------------------------------
+    function setMe(me) { state.me = me; state.meAt = Date.now(); $('plane-link').href = me.plane_url || '/'; }
+    async function refreshMe() {
+      if (state.busy) return;
       try {
-        const per = summarize((await fetchAllIssues(ctx.workspace.slug, ctx.attendance.id, `&assignees=${me.id}`)).map(toShift));
-        const mine = per.get(me.id);
-        if (type === 'in') {
-          if (mine && mine.open) throw new Error('You are already clocked in (' + fmtDateTime(mine.open.inAt) + ').');
-          const who = me.display_name || me.email;
-          const created = await api(base, { method: 'POST', body: JSON.stringify({
-            name: `Shift · ${who} · ${now.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}`,
-            assignee_ids: [me.id], state_id: states.started.id, start_date: isoDate(now),
-            description_html: `<p>Clocked in ${fmtTime(now.toISOString())} via /clock.</p>`,
-          }) });
-          setNotice(`Clocked in at ${fmtTime(created.created_at || now.toISOString())} · work item ${ctx.attendance.identifier}-${created.sequence_id}.`);
-        } else {
-          if (!mine || !mine.open) throw new Error('You are not clocked in.');
-          const s = mine.open;
-          await api(base + s.id + '/', { method: 'PATCH', body: JSON.stringify({
-            state_id: states.completed.id, target_date: isoDate(now),
-            description_html: `<p>Clocked in ${fmtTime(s.inAt)}, clocked out ${fmtTime(now.toISOString())} via /clock.</p>`,
-          }) });
-          setNotice(`Clocked out at ${fmtTime(now.toISOString())} · ${fmtHours(now - new Date(s.inAt))} on ${ctx.attendance.identifier}-${s.sequence}.`);
+        const me = await App.org('/clock/me');
+        if (!me.ready || state.busy) return;
+        setMe(me);
+        if (state.tab === 'me' && !document.querySelector('dialog[open]')) render();
+      } catch { /* the next action reports it */ }
+    }
+    /** Load one view; the latest request wins. A different department, person or range drops the old rows. */
+    async function load(key, path, query = {}) {
+      const v = views[key], tag = path + '?' + new URLSearchParams(query), n = v.seq = (v.seq || 0) + 1;
+      if (v.tag !== tag) v.data = null;
+      Object.assign(v, { tag, loading: true, error: null });
+      try {
+        const data = await App.org(path, { query });
+        if (n !== v.seq) return;
+        v.data = data; v.at = new Date();
+      } catch (e) {
+        if (n !== v.seq) return;
+        v.data = null; v.error = e.message;
+      }
+      v.loading = false;
+      render();
+    }
+    const deptQuery = () => (state.dept ? { department: state.dept } : {});
+    /** The dates the Hours tab asks for. Whole weeks (Monday first, as org-api counts them) up to today. */
+    function rangeDates() {
+      const me = state.me, monday = App.parseDay(me.week_start);
+      if (state.range === 'week') return [me.week_start, me.today];
+      if (state.range === '3m') return [App.isoDay(App.addDays(monday, -84)), me.today];
+      if (state.range === 'custom') return [state.from, state.to];
+      return [App.isoDay(App.addDays(monday, -21)), me.today];
+    }
+    const LOAD = {
+      me: () => { if (Date.now() - state.meAt > 60000) refreshMe(); },
+      team: () => { load('team', '/clock/team', deptQuery()); if (state.person) load('shifts', '/clock/shifts', { person: state.person }); },
+      hours: () => { const [from, to] = rangeDates(); if (from && to) load('hours', '/clock/hours', { ...deptQuery(), from, to }); },
+      gaps: () => { load('gaps', '/clock/gaps', deptQuery()); },
+    };
+    /** Draw the current tab with what is known, and fetch a fresh copy. */
+    function enter() { LOAD[state.tab](); render(); }
+
+    // ---- tabs and the URL hash ----------------------------------------------------------------
+    const tabsNow = () => TABS.filter(([id]) => !MANAGER_TABS.has(id) || state.me.is_manager);
+    function readHash() {
+      const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+      state.tab = h.get('tab') || 'me';
+      state.dept = h.get('dept') || '';
+      state.person = h.get('person') || null;
+      state.range = RANGES.some(([id]) => id === h.get('range')) ? h.get('range') : '4w';
+      state.from = isDay(h.get('from')) ? h.get('from') : '';
+      state.to = isDay(h.get('to')) ? h.get('to') : '';
+      settle();
+    }
+    /** Keep the tab and the department to what this person may see. */
+    function settle() {
+      if (!tabsNow().some(([id]) => id === state.tab)) state.tab = 'me';
+      if (!(state.me.departments || []).some((d) => d.id === state.dept)) state.dept = '';
+    }
+    function writeHash() {
+      const h = new URLSearchParams({ tab: state.tab });
+      if (state.dept && state.tab !== 'me') h.set('dept', state.dept);
+      if (state.tab === 'team' && state.person) h.set('person', state.person);
+      if (state.tab === 'hours' && state.range !== '4w') h.set('range', state.range);
+      if (state.tab === 'hours' && state.range === 'custom') { if (state.from) h.set('from', state.from); if (state.to) h.set('to', state.to); }
+      const next = '#' + h;
+      if (location.hash !== next) { state.ownHash = next; location.hash = next; }
+    }
+    function go(tab) { state.tab = tab; state.said = null; writeHash(); enter(); }
+
+    function renderTabs(tabs) {
+      const bar = $('tabs'), ids = tabs.map(([id]) => id).join();
+      if (bar.dataset.ids !== ids) {          // rebuilt only when the set of tabs changes, so a tab keeps keyboard focus
+        bar.dataset.ids = ids;
+        put(clear(bar), tabs.map(([id, label]) => el('button', { type: 'button', role: 'tab', id: 'tab-' + id, 'aria-controls': 'panel', onclick: () => go(id) }, label)));
+      }
+      for (const b of bar.children) b.setAttribute('aria-selected', String(b.id === 'tab-' + state.tab));
+    }
+    function render() {
+      const panel = $('panel');
+      const keep = state.focusNext || (panel.contains(document.activeElement) ? document.activeElement.id : null);
+      state.focusNext = null;
+      settle();
+      clear(panel);
+      renderTabs(tabsNow());
+      panel.setAttribute('aria-labelledby', 'tab-' + state.tab);
+      try { RENDER[state.tab](panel); }
+      catch (e) { console.error(e); panel.append(el('p', 'notice error', 'Could not draw this tab: ' + e.message)); }
+      const m = state.said, target = m && m.focus ? $('said') : keep && $(keep);
+      if (m) m.focus = false;
+      if (target && !target.disabled) target.focus();
+    }
+
+    /** The department picker of the three team views (managers only): All my people + the departments I see. */
+    function deptPicker() {
+      const depts = state.me.departments || [];
+      if (!depts.length) return null;
+      const twice = (d) => depts.some((o) => o !== d && o.name === d.name);
+      const items = [...depts].sort((a, b) => trail(a.path).localeCompare(trail(b.path)))
+        .map((d) => ({ value: d.id, label: twice(d) ? trail(d.path) : d.name }));
+      const pick = App.options(el('select', { id: 'dept' }), [{ value: '', label: 'All my people' }, ...items], state.dept);
+      pick.addEventListener('change', () => { state.dept = pick.value; state.said = null; writeHash(); enter(); });
+      return el('span', 'pick', el('label', { htmlFor: 'dept' }, 'Department'), pick);
+    }
+
+    // ---- shifts (my own, and one person's for their manager) ----------------------------------
+    function fixNote(f) {
+      return `by ${f.fixed_by_name || 'a manager'} on ${App.fmtDateTime(f.at)}. The end was ${f.old_end ? App.fmtDateTime(f.old_end) : 'still open'}, now ${App.fmtDateTime(f.new_end)}. Reason: ${f.reason}`
+        + (f.count > 1 ? ` (fixed ${f.count} times; this is the latest)` : '');
+    }
+    /** rows of {day, in_at, out_at, open, hours, flagged, fixed, fix, key, can_fix}; onFix adds the Fix… column. */
+    function shiftsTable(shifts, empty, onFix) {
+      const flagHours = state.me.flag_hours;
+      const heads = ['Date', 'Clock in', 'Clock out', { label: 'Hours', cls: 'num' }, 'Notes', 'In Plane'];
+      if (onFix) heads.push('Fix');
+      return table(heads, shifts.map((s) => el('tr', null,
+        el('td', 'nowrap', App.fmtDay(s.day)),
+        el('td', 'nowrap', App.fmtTime(s.in_at)),
+        el('td', 'nowrap', s.out_at ? (localDay(s.out_at) === s.day ? App.fmtTime(s.out_at) : App.fmtDateTime(s.out_at)) : s.open ? 'still clocked in' : '—'),
+        el('td', 'num nowrap', s.hours === null || s.hours === undefined ? '—' : s.open ? fmtH(s.hours) + ' so far' : fmtH(s.hours)),
+        el('td', 'fixnote',
+          s.flagged ? el('span', 'badge warn', `Open over ${plural(flagHours, 'hour')}`) : null,
+          s.fixed && s.fix ? [el('span', 'badge accent', 'Fixed'), el('span', 'sub', fixNote(s.fix))] : null),
+        el('td', 'nowrap', itemLink(s.key)),
+        onFix ? el('td', 'nowrap', s.can_fix ? el('button', { class: 'small', type: 'button', id: 'fix-' + s.id, onclick: () => onFix(s) }, 'Fix…') : null) : null)), empty);
+    }
+
+    // ---- My clock -----------------------------------------------------------------------------
+    function statusText(me) {
+      if (me.state === 'in' && me.open) return 'Clocked in since ' + when(me.open.in_at);
+      if (me.state === 'out') return me.last_out ? 'Clocked out at ' + when(me.last_out) : 'Clocked out';
+      return 'Not clocked in yet today';
+    }
+    async function clock(kind) {
+      const before = state.me.open;
+      state.busy = true;
+      for (const id of ['btn-in', 'btn-out']) $(id).disabled = true;
+      try {
+        const next = await App.org('/clock/' + kind, { method: 'POST' });
+        let text;
+        if (kind === 'in') text = next.open ? `Clocked in at ${App.fmtTime(next.open.in_at)} · work item ${next.open.key}.` : 'Clocked in.';
+        else {
+          const done = before && (next.shifts || []).find((s) => s.id === before.id);
+          text = done && done.out_at ? `Clocked out at ${App.fmtTime(done.out_at)} · ${fmtH(done.hours)} on ${done.key}.` : 'Clocked out.';
         }
+        setMe(next);
+        state.said = { text, focus: true };
       } catch (e) {
-        setNotice(e.message, true);
+        state.said = { text: e.message, error: true, focus: true };
+        // A refusal means this page was out of date (clocked in or out somewhere else): show what is true now.
+        try { const me = await App.org('/clock/me'); if (me.ready) setMe(me); } catch { /* keep what we had */ }
+        // A safety net: /clock/me includes an open shift however old it is, but should it ever miss one that the
+        // refusal names, take it from there, so that Clock out is offered for it.
+        const still = e.data && e.data.already_in && e.data.open;
+        if (still && !state.me.open) state.me = { ...state.me, state: 'in', open: still };
       }
-      await refresh();
+      state.busy = false;
+      render();
     }
-    $('btn-in').addEventListener('click', () => clock('in'));
-    $('btn-out').addEventListener('click', () => clock('out'));
+    function renderMe(panel) {
+      const me = state.me, open = me.open, isIn = me.state === 'in';
+      const stat = (label, value, big, note) => el('div', 'stat', el('div', 'label', label), el('div', 'value' + (big ? ' big' : ''), value), note ? el('div', 'note', note) : null);
+      put(panel,
+        me.in_chart ? null : el('p', 'hint', 'You are not in the org chart yet. Clocking in and out still works, and the Hours tab lists your own hours, but no manager sees you under Who is in or in their team\'s hours until you have a place in the chart. Ask HR to add you on the ',
+          el('a', { href: '/org' }, 'Org chart'), ' page.'),
+        el('div', 'status-row',
+          el('div', 'status',
+            el('span', { class: 'dot' + (isIn ? ' good' : ''), 'aria-hidden': 'true' }),
+            el('div', null, el('strong', { id: 'status-text' }, statusText(me)),
+              isIn && open ? el('span', 'secondary', `${fmtH(open.hours)} so far · work item `, itemLink(open.key)) : null)),
+          el('div', 'actions',
+            el('button', { type: 'button', id: 'btn-in', class: isIn ? null : 'primary', disabled: isIn, onclick: () => clock('in') }, 'Clock in'),
+            el('button', { type: 'button', id: 'btn-out', class: isIn ? 'primary' : null, disabled: !isIn, onclick: () => clock('out') }, 'Clock out'))),
+        saidNode(),
+        open && open.flagged ? el('div', 'warning',
+          el('strong', null, `Warning: this shift has been open for ${fmtH(open.hours)}.`),
+          el('p', null, `That is over the limit of ${plural(me.flag_hours, 'hour')}, so it is flagged to you and to your manager. It stays open: nothing closes it for you, and its hours are left out of the totals while it is flagged.`),
+          el('p', null, `Your manager can enter the real end time, ${fixWindow(me.fix_days)}. If you are really still working, you can still clock out now.`)) : null,
+        (me.other_open || []).length ? el('div', 'warning',
+          el('strong', null, `Warning: you have ${plural(me.other_open.length, 'other open shift')}.`),
+          el('p', null, 'Clock out ends the latest one. Ask your manager to enter the real end time of: ',
+            me.other_open.flatMap((s, i) => [i ? ', ' : null, itemLink(s.key), ` (${App.fmtDay(s.day)})`]), '.')) : null,
+        el('div', 'stats',
+          stat('Department', me.in_chart ? trail(me.department_path) : 'Not in the org chart'),
+          stat('Hours today', fmtH(me.hours_today), true),
+          stat('Hours this week', fmtH(me.hours_week), true, `since ${App.fmtDay(me.week_start)}`),
+          stat('Last clock in', App.fmtDateTime(me.last_in)),
+          stat('Last clock out', App.fmtDateTime(me.last_out))),
+        section('My shifts',
+          shiftsTable(me.shifts || [], `No shifts in the last ${MY_SHIFT_DAYS} days.`),
+          el('p', 'foot', `Your last 40 shifts of the past ${MY_SHIFT_DAYS} days, and any shift still open, however old. A shift counts on the day it started. Last clock in and Last clock out above are your latest ever.`)));
+    }
 
-    async function init() {
-      const gate = $('gate');
-      try {
-        me = await api('/api/users/me/');
-      } catch (e) {
-        gate.innerHTML = (e.status === 401 || e.status === 403) ? '<a href="/">Sign in to Plane</a> to clock in or out.' : 'Could not reach Plane: ' + e.message;
+    // ---- Who is in ----------------------------------------------------------------------------
+    function stateCell(r) {
+      const [label, tone] = STATES[r.state] || [r.state, ''];
+      return el('td', 'nowrap', el('span', { class: 'dot ' + tone, 'aria-hidden': 'true' }), label,
+        r.flagged ? el('span', 'sub', el('span', 'badge warn', `Open over ${plural(state.me.flag_hours, 'hour')}`)) : null,
+        r.state === 'in' && r.on_leave ? el('span', 'sub', 'on approved leave today') : null);
+    }
+    const personCell = (r) => el('th', { scope: 'row' }, r.name, el('span', 'sub', r.role_name || ''));
+    function openPerson(userId) {
+      state.person = userId; state.said = null; state.focusNext = 'person-shifts-title';
+      writeHash();
+      load('shifts', '/clock/shifts', { person: userId });
+      render();
+      const sec = $('person-shifts'); if (sec) sec.scrollIntoView({ block: 'nearest' });
+    }
+    function closePerson() {
+      state.focusNext = 'shifts-' + state.person;
+      state.person = null;
+      writeHash(); render();
+    }
+    /** Why a flagged shift has no Fix… button, in words. `canFixPerson`: may the caller fix this person's shifts at all
+        (the shift's own can_fix also counts the fix_days window, from which a workspace admin is exempt). */
+    function cannotFix(userId, canFixPerson, fixDays) {
+      if (userId === myUserId()) return 'Your own shift: your manager fixes it';
+      if (!canFixPerson) return 'Your role may not fix shifts';
+      return `Started more than ${plural(fixDays, 'day')} ago: only a workspace admin can fix it now`;
+    }
+    function renderTeam(panel) {
+      const v = views.team, t = v.data;
+      put(panel, el('div', 'toolbar', deptPicker(), el('span', 'spacer'),
+        t && v.at ? el('span', 'muted', 'As of ' + App.fmtTime(v.at)) : null,
+        el('button', { class: 'small', type: 'button', id: 'team-refresh', onclick: () => enter() }, 'Refresh')), saidNode());
+      if (pending(panel, v, 'who is in')) return;
+      const stat = (label, n) => el('div', 'stat', el('div', 'label', label), el('div', 'value big', String(n)));
+      panel.append(el('div', 'stats', stat('In', t.counts.in), stat('Out', t.counts.out), stat('On approved leave', t.counts.on_leave), stat('Not yet in', t.counts.not_in)));
+
+      if (t.flagged.length) {
+        panel.append(section(`Open over ${plural(t.flag_hours, 'hour')}`,
+          el('p', 'muted', `These shifts have been open for more than ${plural(t.flag_hours, 'hour')}. They stay open, and are left out of the hours, until the person clocks out or their manager enters the real end time (${fixWindow(t.fix_days)}).`),
+          table(['Person', 'Clocked in', { label: 'Open for', cls: 'num' }, 'In Plane', 'Fix'], t.flagged.map((r) => el('tr', null,
+            personCell(r),
+            el('td', 'nowrap', App.fmtDateTime(r.open.in_at)),
+            el('td', 'num nowrap', fmtH(r.open.hours)),
+            el('td', 'nowrap', itemLink(r.open.key)),
+            el('td', 'why', r.open.can_fix                     // per shift: the window counts, a workspace admin is exempt
+              ? el('button', { class: 'small', type: 'button', id: 'fix-' + r.open.id, onclick: () => openFix(r.open, r.name) }, 'Fix…')
+              : el('span', 'muted', cannotFix(r.user_id, r.can_fix, t.fix_days))))))));
+      }
+
+      const heads = ['Person', state.dept ? null : 'Department', 'State', 'Since', { label: 'Hours today', cls: 'num' }, 'Last clock in', 'Last clock out', 'Shifts'].filter((h) => h !== null);
+      panel.append(section(state.dept ? 'People in this department' : 'All my people',
+        table(heads, t.people.map((r) => el('tr', null,
+          personCell(r),
+          state.dept ? null : el('td', null, r.department_name || '—'),
+          stateCell(r),
+          el('td', 'nowrap', when(r.since)),
+          el('td', 'num nowrap', fmtH(r.hours_today)),
+          el('td', 'nowrap', App.fmtDateTime(r.last_in)),
+          el('td', 'nowrap', App.fmtDateTime(r.last_out)),
+          el('td', 'nowrap', el('button', { class: 'small', type: 'button', id: 'shifts-' + r.user_id, 'aria-label': 'Shifts of ' + r.name, 'aria-pressed': String(r.user_id === state.person),
+            onclick: () => openPerson(r.user_id) }, 'Shifts')))), 'Nobody to show here.'),
+        el('p', 'foot', 'Last clock in and Last clock out are each person\'s latest ever; a shift still open counts however long ago it started. On approved leave comes from the Leave project; someone on leave who clocks in anyway counts as In.')));
+
+      if (state.person) panel.append(personShifts(t));
+    }
+    function personShifts(t) {
+      const v = views.shifts, d = v.data, row = t.people.find((r) => r.user_id === state.person);
+      const name = (d && d.name) || (row && row.name) || 'this person';
+      const sec = el('section', { class: 'section', id: 'person-shifts' },
+        el('div', 'section-head', el('h2', { id: 'person-shifts-title', tabIndex: -1 }, `Shifts of ${name}`),
+          d ? el('span', 'muted', `${App.fmtDay(d.from)} – ${App.fmtDay(d.to)}`) : null, el('span', 'spacer'),
+          el('button', { class: 'small', type: 'button', id: 'person-close', onclick: closePerson }, 'Close')));
+      if (pending(sec, v, 'the shifts')) return sec;
+      // /clock/shifts counts the fix_days window in can_fix even for a workspace admin, who may fix an older shift
+      // too: the row of Who is in says whether the admin may fix this person's shifts at all.
+      const admin = isAdmin() && !!row && row.can_fix;
+      // /clock/shifts covers its date range only; a shift still open from before it is on the person's row: list it too
+      const all = row && row.open && !d.shifts.some((s) => s.id === row.open.id) ? [...d.shifts, row.open] : d.shifts;
+      const shifts = admin ? all.map((s) => ({ ...s, can_fix: true })) : all;
+      const fixable = shifts.some((s) => s.can_fix);
+      return put(sec,
+        shiftsTable(shifts, 'No shifts in the last 30 days.', (s) => openFix(s, name)),
+        el('p', 'foot', admin
+          ? `Fix… sets the real end time of a shift, open or closed. Others can fix a shift for ${plural(d.fix_days, 'day')} after it started; as a workspace admin you can fix older ones too.`
+          : fixable
+            ? `Fix… sets the real end time of a shift, open or closed, ${fixWindow(d.fix_days)}.`
+            : `A shift can be fixed by the person's manager ${fixWindow(d.fix_days)}. None of these can be fixed by you.`));
+    }
+
+    // ---- the fix dialog -----------------------------------------------------------------------
+    function openFix(shift, name) {
+      const me = state.me, start = new Date(shift.in_at);
+      const date = el('input', { type: 'date', id: 'fix-date', value: shift.day, min: shift.day, max: me.today, required: true });
+      const time = el('input', { type: 'time', id: 'fix-time', required: true });
+      const reason = el('textarea', { id: 'fix-reason', rows: 3, maxLength: 1000, required: true });
+      const length = el('div', { class: 'muted', role: 'status' });
+      const endOf = () => { const d = date.value && time.value ? new Date(`${date.value}T${time.value}`) : null; return d && !isNaN(d) ? d : null; };
+      const preview = () => { const end = endOf(); length.textContent = !end ? '' : end <= start ? 'That is not after the clock in.' : `That makes the shift ${App.fmtHours(end - start)} long.`; };
+      date.addEventListener('input', preview); time.addEventListener('input', preview);
+      const body = el('div', null,
+        put(el('dl', 'facts'),
+          el('dt', null, 'Person'), el('dd', null, name),
+          el('dt', null, 'Clock in'), el('dd', null, App.fmtDateTime(shift.in_at)),
+          el('dt', null, 'Current end'), el('dd', null, shift.out_at ? App.fmtDateTime(shift.out_at) : 'still open'),
+          el('dt', null, 'Work item'), el('dd', null, itemLink(shift.key))),
+        el('div', 'fields',
+          el('div', null, el('label', { htmlFor: 'fix-date' }, 'Real end date'), date),
+          el('div', null, el('label', { htmlFor: 'fix-time' }, 'Real end time'), time)),
+        el('div', 'muted', `In your time zone (${App.TZ}).`), length,
+        el('label', { htmlFor: 'fix-reason' }, 'Reason (required)'), reason,
+        el('p', 'foot', `The old end time, your reason and your name are kept with the shift and shown to ${name}. A shift can be fixed ${fixWindow(me.fix_days)}.`));
+      const done = App.dialog({ title: `Fix shift ${shift.key}`, body, actions: [{ label: 'Save the real end time', primary: true, run: async (close) => {
+        const end = endOf();
+        if (!end) { (date.value ? time : date).focus(); throw new Error('Enter the real end date and time.'); }
+        if (!reason.value.trim()) { reason.focus(); throw new Error('Give a reason: it is kept with the fix.'); }
+        const r = await App.org(`/clock/shifts/${shift.id}/fix`, { method: 'POST', body: { end: end.toISOString(), reason: reason.value.trim() } });
+        close(r.shift);
+      } }] });
+      const note = body.parentNode && body.parentNode.querySelector(':scope > .notice');
+      if (note) note.setAttribute('role', 'alert');          // the dialog's own message line: have a refusal read out
+      done.then((fixed) => {
+        if (!fixed) return;
+        state.said = { text: `Fixed ${fixed.key} of ${name}: the clock out is now ${App.fmtDateTime(fixed.out_at)} (${fmtH(fixed.hours)}).`, focus: true };
+        views.hours.tag = null; views.gaps.tag = null;      // totals changed: do not show the old ones again
+        enter();
+        refreshMe();
+      });
+    }
+
+    // ---- Hours --------------------------------------------------------------------------------
+    function dayGrid(p, h) {
+      const first = App.parseDay(h.weeks[0]);
+      const names = [0, 1, 2, 3, 4, 5, 6].map((i) => App.addDays(first, i).toLocaleDateString(undefined, { weekday: 'short' }));
+      const rows = h.weeks.map((w) => {
+        const monday = App.parseDay(w);
+        return el('tr', null, el('th', { scope: 'row' }, shortDay(w)),
+          names.map((_, i) => {
+            const day = App.isoDay(App.addDays(monday, i)), inside = day >= h.from && day <= h.to;
+            return el('td', { class: 'num', title: App.fmtDay(day) }, inside ? hoursOrDash(p.days[day]) : '');
+          }),
+          el('td', 'num', el('strong', null, hoursOrDash(p.weeks[w]))));
+      });
+      return el('table', { class: 'days', 'aria-label': `Hours per day of ${p.name}` },
+        el('thead', null, el('tr', null, el('th', { scope: 'col' }, 'Week of'), names.map((n) => el('th', { scope: 'col', class: 'num' }, n)), el('th', { scope: 'col', class: 'num' }, 'Week'))),
+        el('tbody', null, rows));
+    }
+    function renderHours(panel) {
+      const me = state.me, v = views.hours, h = v.data, [from, to] = rangeDates();
+      const range = App.options(el('select', { id: 'range' }), RANGES.map(([value, label]) => ({ value, label })), state.range);
+      range.addEventListener('change', () => {
+        if (range.value === 'custom' && !(state.from && state.to)) [state.from, state.to] = rangeDates();      // start from what is shown
+        state.range = range.value; state.said = null; writeHash(); enter();
+      });
+      const dateInput = (id, key, label) => {
+        const input = el('input', { type: 'date', id, value: state[key] });
+        input.addEventListener('change', () => { state[key] = input.value; state.said = null; writeHash(); enter(); });
+        return el('span', 'pick', el('label', { htmlFor: id }, label), input);
+      };
+      put(panel, el('div', 'toolbar', el('span', 'pick', el('label', { htmlFor: 'range' }, 'Range'), range),
+        state.range === 'custom' ? [dateInput('from', 'from', 'From'), dateInput('to', 'to', 'To')] : null, deptPicker()), saidNode());
+      if (!from || !to) { panel.append(el('p', 'muted', 'Choose a from and a to date.')); return; }
+      if (pending(panel, v, 'the hours')) return;
+
+      const heads = ['Person', ...h.weeks.map((w) => ({ label: shortDay(w), cls: 'num', title: 'Week starting ' + App.fmtDay(w) })), { label: 'Total', cls: 'num' }];
+      const rows = h.people.flatMap((p) => {
+        const open = state.expanded.has(p.user_id);
+        const toggle = () => { if (open) state.expanded.delete(p.user_id); else state.expanded.add(p.user_id); render(); };
+        return [el('tr', null,
+          el('th', { scope: 'row' }, el('button', { class: 'link', type: 'button', id: 'days-' + p.user_id, 'aria-expanded': String(open), onclick: toggle }, p.name),
+            el('span', 'sub', [p.role_name, me.is_manager && !state.dept ? p.department_name : null].filter(Boolean).join(' · '))),
+          h.weeks.map((w) => el('td', 'num nowrap', hoursOrDash(p.weeks[w]))),
+          el('td', 'num nowrap', el('strong', null, fmtH(p.total)))),
+        open ? el('tr', 'detail', el('td', { colSpan: heads.length }, dayGrid(p, h))) : null];
+      }).filter(Boolean);
+      const team = h.people.length > 1 || (me.is_manager && h.people.length)
+        ? el('tr', null, el('th', { scope: 'row' }, 'Team'), h.weeks.map((w) => el('td', 'num nowrap', hoursOrDash(h.team_weeks[w]))), el('td', 'num nowrap', fmtH(h.team_total))) : null;
+      // someone who is not in the org chart gets one row: their own hours (person_id, role_name and department_name are null)
+      const outside = !me.in_chart || h.people.some((p) => p.person_id === null && p.user_id === myUserId());
+      put(panel,
+        outside ? el('p', 'hint', 'You are not in the org chart yet, so this lists only your own hours. A manager sees them in their team\'s hours once HR gives you a place in the chart.') : null,
+        el('p', 'muted', `${App.fmtDay(h.from)} – ${App.fmtDay(h.to)}. Hours per week; each column is the week that starts on that Monday. Choose a name for the hours per day.`),
+        table(heads, rows, 'Nobody to show here.', team),
+        el('p', 'foot', 'A shift counts on the day it started. A week cut by the range counts only its days inside the range.'));
+
+      if (h.needs_fix.length) {
+        const names = new Map(h.people.map((p) => [p.user_id, p.name]));
+        const anyFix = h.needs_fix.some((s) => s.can_fix) || me.can_fix_shifts;
+        panel.append(section('Not counted until fixed',
+          el('p', 'muted', `These shifts have been open for more than ${plural(h.flag_hours, 'hour')}. They are left out of the totals above until the person clocks out or their manager enters the real end time (${fixWindow(h.fix_days)}).`),
+          table(['Person', 'Clocked in', { label: 'Open for', cls: 'num' }, 'In Plane', ...(anyFix ? ['Fix'] : [])], h.needs_fix.map((s) => {
+            const name = s.name || names.get(s.user_id) || '—';
+            return el('tr', null,
+              el('th', { scope: 'row' }, name),
+              el('td', 'nowrap', App.fmtDateTime(s.in_at)),
+              el('td', 'num nowrap', fmtH(s.hours)),
+              el('td', 'nowrap', itemLink(s.key)),
+              anyFix ? el('td', 'why', s.can_fix                     // per shift: the window counts, a workspace admin is exempt
+                ? el('button', { class: 'small', type: 'button', id: 'fix-' + s.id, 'aria-label': `Fix ${s.key} of ${name}`, onclick: () => openFix(s, name) }, 'Fix…')
+                : el('span', 'muted', cannotFix(s.user_id, me.can_fix_shifts, h.fix_days))) : null);
+          }))));
+      }
+    }
+
+    // ---- Long gaps ----------------------------------------------------------------------------
+    function renderGaps(panel) {
+      const v = views.gaps, g = v.data;
+      put(panel, el('div', 'toolbar', deptPicker()));
+      if (pending(panel, v, 'the long gaps')) return;
+      const limit = plural(g.long_gap_days, 'day');
+      panel.append(el('p', 'muted', `People with no shift for more than ${limit}. Someone who never clocked in is counted from their start date.`));
+      if (!g.people.length) {
+        panel.append(el('p', null, g.checked ? `Nobody has gone more than ${limit} without a shift. ${plural(g.checked, 'person', 'people')} checked.` : 'There is nobody to check here.'));
         return;
       }
-      $('who').textContent = 'Signed in as ' + (me.display_name || me.email);
-      try {
-        ctx = await findContext();
-        if (!ctx) { gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the Departments workspace.'; return; }
-        states = await fetchStates(ctx.workspace.slug, ctx.attendance.id);
-        if (!states.started || !states.completed) { gate.textContent = 'The Attendance project needs one state in the "started" group and one in the "completed" group.'; return; }
-        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
-        $('attendance-link').textContent = 'Attendance in Plane';
-        if (ctx.departments) {
-          $('departments-link').href = `/${ctx.workspace.slug}/projects/${ctx.departments.id}/issues/`;
-          $('departments-link').classList.remove('hidden');
-        }
-        [memberNames, deptIndex] = await Promise.all([
-          fetchMembers(ctx.workspace.slug),
-          ctx.departments ? fetchDepartmentIndex(ctx.workspace.slug, ctx.departments.id) : Promise.resolve(new Map()),
-        ]);
-        $('dept').textContent = (deptIndex.get(me.id) || ['Not assigned to a department']).join(', ');
-        await refresh();
-      } catch (e) {
-        gate.textContent = 'Could not load: ' + e.message; return;
+      put(panel,
+        table(['Person', 'Role', 'Department', 'Last clock in', { label: 'Days', cls: 'num' }], g.people.map((p) => el('tr', null,
+          el('th', { scope: 'row' }, p.name),
+          el('td', null, p.role_name || '—'),
+          el('td', null, p.department_name || '—'),
+          el('td', null, p.never ? ['Never clocked in', el('span', 'sub', `started ${App.fmtDay(p.start_date)}`)] : App.fmtDateTime(p.last_in)),
+          el('td', 'num nowrap', plural(p.days, 'day'))))),
+        el('p', 'foot', `${plural(g.people.length, 'person', 'people')} of ${g.checked} checked.`));
+    }
+
+    const RENDER = { me: renderMe, team: renderTeam, hours: renderHours, gaps: renderGaps };
+
+    // ---- start --------------------------------------------------------------------------------
+    async function init() {
+      const boot = await App.boot({ what: 'the clock' });
+      if (!boot) return;
+      let me;
+      try { me = await App.org('/clock/me'); }
+      catch (e) { $('gate').textContent = 'Could not load the clock: ' + e.message; return; }
+      if (!me.ready) {
+        put(clear($('gate')),
+          el('p', null, `The ${App.state.workspace.name} workspace has no Attendance project (identifier ATT) with a started and a completed state, so there is nothing to clock into yet.`),
+          el('p', 'muted', 'The mock-data seed (', el('code', null, 'plane-app/mock/seed.py'), ') creates it; otherwise a workspace admin creates a project with the identifier ATT in Plane.'));
+        return;
       }
-      gate.classList.add('hidden');
-      for (const id of ['me-card', 'history-card', 'team-card']) $(id).classList.remove('hidden');
+      setMe(me);
+      readHash();
+      $('gate').classList.add('hidden');
+      $('app').classList.remove('hidden');
+      enter();
+      window.addEventListener('hashchange', () => {
+        if (location.hash === state.ownHash) { state.ownHash = null; return; }     // our own writeHash(), already drawn
+        state.ownHash = null;
+        readHash();
+        enter();
+      });
+      $('tabs').addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
+        if (!step || at < 0) return;
+        e.preventDefault();
+        const next = list[(at + step + list.length) % list.length];
+        next.focus();
+        next.click();
+      });
+      // A page left open (the panel inside Plane): the state and the hours are from when it was drawn.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - state.meAt > 60000) refreshMe(); });
     }
     init();
   </script>

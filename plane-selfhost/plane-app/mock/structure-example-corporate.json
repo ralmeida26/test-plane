@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "_comment": "A second, differently shaped company, to show that the role map is not tied to the mock company: five levels (CEO > VP > AVP > Senior manager > Analyst), one branch that uses every level and one that skips a level. Import it into an empty workspace on the Structure tab of /org, or with seed.py --structure. No people: add them on the People tab.",
+  "levels": [
+    { "name": "CEO" },
+    { "name": "VP" },
+    { "name": "AVP" },
+    { "name": "Senior manager" },
+    { "name": "Analyst" }
+  ],
+  "departments": [
+    { "name": "Executive", "lead_role": "Chief Executive" },
+    { "name": "Finance", "lead_role": "VP Finance" },
+    { "name": "Operations", "lead_role": "VP Operations" },
+    { "name": "People", "lead_role": "VP People" }
+  ],
+  "roles": [
+    { "name": "Chief Executive", "department": "Executive", "level": "CEO", "reports_to": null },
+    { "name": "VP Finance", "department": "Finance", "level": "VP", "reports_to": "Chief Executive" },
+    { "name": "VP Operations", "department": "Operations", "level": "VP", "reports_to": "Chief Executive" },
+    { "name": "VP People", "department": "People", "level": "VP", "reports_to": "Chief Executive",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } },
+    { "name": "AVP Controllership", "department": "Finance", "level": "AVP", "reports_to": "VP Finance" },
+    { "name": "Senior manager, Payables", "department": "Finance", "level": "Senior manager", "reports_to": "AVP Controllership" },
+    { "name": "Payables analyst", "department": "Finance", "level": "Analyst", "reports_to": "Senior manager, Payables" },
+    { "name": "Senior manager, Fulfilment", "department": "Operations", "level": "Senior manager", "reports_to": "VP Operations" },
+    { "name": "Fulfilment analyst", "department": "Operations", "level": "Analyst", "reports_to": "Senior manager, Fulfilment" },
+    { "name": "HR analyst", "department": "People", "level": "Analyst", "reports_to": "VP People",
+      "permissions": { "can_edit_chart": true, "visibility_scope": "all" } }
+  ]
+}

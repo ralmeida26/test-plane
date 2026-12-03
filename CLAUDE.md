@@ -1,10 +1,14 @@
 # test-plane- working rules
 
 The project is `plane-selfhost/`: a stock Plane Community Edition v1.5.0 self-host (`setup.sh`,
-Docker Compose) plus the Northwind Claims company apps layered on top: six static pages under
-`plane-app/static/` (org chart, clock in / out, attendance analytics, leave & absence, approvals,
-OKRs), the `org-api` sidecar (`plane-app/org/`), the launcher script (`plane-app/static/apps.js`),
-the mock-data seed (`plane-app/mock/seed.py`) and the custom Caddy/compose wiring. Operator notes are
+Docker Compose) plus the Northwind Claims company apps layered on top: static pages under
+`plane-app/static/` (home, tasks and tickets, org chart, clock in / out, admin, attendance analytics,
+leave & absence, approvals, OKRs), the `org-api` sidecar (`plane-app/org/`, which owns the company's
+role map, tasks rules, settings, notifications and the other `custom_*` tables in Plane's database,
+and runs the scheduler thread in `rules.py`), the shared page helper (`plane-app/static/lib.js`,
+`lib.css`), the launcher script (`plane-app/static/apps.js`), the mock-data seed
+(`plane-app/mock/seed.py`, with the role map in `plane-app/mock/structure.json`), the end-to-end
+scenarios (`plane-app/mock/scenarios.py`) and the custom Caddy/compose wiring. Operator notes are
 in `plane-selfhost/README.md`.
 
 ## The technical documentation module is part of every change
@@ -21,9 +25,9 @@ finished until the document says the same thing as the system. This applies to:
 - a new, renamed or removed file, route (`Caddyfile`), service or mount (`docker-compose.yaml`),
   environment variable of note, launcher tile (`apps.js`), or `org-api` endpoint;
 - a change to how a concept maps onto Plane (labels, states, assignees, comments, descriptions),
-  to a text format a page parses or writes, to a project description policy, to `custom_org_chart`
-  or to which Plane tables / API endpoints are used;
-- a change to the seed (people, departments, requests, flags, steps);
+  to a text format a page parses or writes, to a project description policy, to a `custom_*` table
+  (`plane-app/org/schema.sql`) or to which Plane tables / API endpoints are used;
+- a change to the seed (people, the role map in `structure.json`, requests, flags, steps);
 - a Plane upgrade (version in the edition badge, hero and services table; re-check DOM anchors);
 - anything noticed to be inconsistent (add it to "Known inconsistencies and caveats"; remove it when fixed).
 
@@ -45,8 +49,20 @@ Never put secrets in the document: no values from `plane.env`, no password from
 ## Applying changes to the running system
 
 - Pages under `plane-app/static/` are bind-mounted: edit and reload, no restart.
-- `Caddyfile` → recreate the proxy; `org/server.py` → recreate `org-api`; `web/index.html` → recreate `web`:
+- `Caddyfile` → recreate the proxy; any file under `org/` → recreate `org-api`; `web/index.html` → recreate `web`:
   `docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d --no-deps --force-recreate <service>`
   (run from `plane-selfhost/`).
 - Run the seed from `plane-selfhost/` with `python3 -I plane-app/mock/seed.py …`.
-- The custom pages find their projects by identifier (`DEPT`, `ATT`, `APR`, `LVE`, `OKR`); keep those.
+- The custom pages find their projects by identifier (`TSK`, `ATT`, `APR`, `LVE`, `OKR`); keep those.
+  (`DEPT`, the old Departments project, is retired: departments come from the role map in `org-api`.)
+- After a change under `org/`, run its tests (from `plane-selfhost/`):
+  `docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env exec -T org-api sh -c 'cd /app && python -m unittest discover -s tests'`
+  They build a throw-away workspace inside a transaction and roll it back, so they leave no data.
+  Add `-e ORG_TEST_STRUCTURES='[…structure documents…]'` after `exec -T` to run the database tests on
+  other structures too (the README has the one-liner that passes the three files under `plane-app/mock/`).
+- After a change to org-api or a page's flow, run the live scenarios from `plane-selfhost/` (after the seed):
+  `python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets,clock] [--quick] [--keep]`.
+  They sign in as the mock people; never print the mock password. A run leaves audit rows, notifications and
+  two workspaces (`scenario-corporate`, `scenario-bands`) behind, as its docstring says.
+- The scheduler only acts in workspaces that have the `TSK` project and the system user
+  (`plane-app/org/setup-system.sh <slug>`; the seed runs it). `POST /org/api/rules/run` runs its slow pass now.

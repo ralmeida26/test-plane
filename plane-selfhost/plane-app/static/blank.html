@@ -106,7 +106,7 @@
       <a href="/approvals">Approvals</a><a href="/leave">Leave</a>
       <a href="/okrs">OKRs</a>
       <a href="/" id="attendance-link">Plane</a>
-      <a href="/" id="departments-link" class="hidden">Departments</a>
+      <a href="/org">Org chart</a>
       <button type="button" id="refresh">Refresh</button>
     </nav>
   </header>
@@ -150,7 +150,7 @@
         <thead><tr><th>Person</th><th>Department</th><th>Last clock in</th><th>Last clock out</th><th class="num">Days since</th><th>Status</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
-      <p class="foot">Source: Plane. People and departments come from the Departments project (assignees of department work items); clock times come from the Attendance project, where each shift is a work item whose creation time is the clock in and whose completion time is the clock out.</p>
+      <p class="foot">Source: Plane. People are the workspace's members and their department comes from the org chart's role map (<a href="/org">/org</a>); clock times come from the Attendance project, where each shift is a work item whose creation time is the clock in and whose completion time is the clock out.</p>
     </section>
   </main>
 
@@ -192,7 +192,7 @@
         let projects;
         try { projects = asList(await api(`/api/workspaces/${ws.slug}/projects/`)); } catch { continue; }
         const attendance = projects.find((p) => p.identifier === 'ATT');
-        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance, departments: projects.find((p) => p.identifier === 'DEPT') || null }; }
+        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance }; }
       }
       return null;
     }
@@ -206,16 +206,12 @@
       }
       return items;
     }
-    async function fetchDepartmentIndex(slug, projectId) {
-      const items = await fetchAllIssues(slug, projectId);
-      const byId = new Map(items.map((i) => [i.id, i]));
-      const path = (i) => (i.parent_id && byId.get(i.parent_id)) ? path(byId.get(i.parent_id)) + ' › ' + i.name : i.name;
+    // Departments come from the role map in org-api: each person's department and the ones above it.
+    async function fetchDepartmentIndex(slug) {
       const byPerson = new Map();
-      for (const i of items) for (const uid of (i.assignee_ids || [])) {
-        if (!byPerson.has(uid)) byPerson.set(uid, []);
-        byPerson.get(uid).push(path(i));
-      }
-      for (const [uid, list] of byPerson) byPerson.set(uid, list.filter((p) => !list.some((q) => q !== p && q.startsWith(p + ' › '))));
+      let chart;
+      try { chart = await api('/org/api/chart?workspace=' + encodeURIComponent(slug)); } catch { return byPerson; }
+      for (const p of (chart.people || [])) if (p.department) byPerson.set(p.user_id, [(p.department_path && p.department_path.length ? p.department_path : [p.department]).join(' › ')]);
       return byPerson;
     }
     async function fetchMembers(slug) {
@@ -363,15 +359,14 @@
           if (e.status === 401 || e.status === 403) { gate.innerHTML = '<a href="/">Sign in to Plane</a> to see attendance analytics.'; return; }
           throw e;
         }
-        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the Departments workspace.'; return; }
+        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the workspace.'; return; }
         $('scope').textContent = ctx.workspace.name + ' workspace';
         $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
         $('attendance-link').textContent = 'Attendance in Plane';
-        if (ctx.departments) { $('departments-link').href = `/${ctx.workspace.slug}/projects/${ctx.departments.id}/issues/`; $('departments-link').classList.remove('hidden'); }
 
         const [memberNames, deptIndex, issues] = await Promise.all([
           fetchMembers(ctx.workspace.slug),
-          ctx.departments ? fetchDepartmentIndex(ctx.workspace.slug, ctx.departments.id) : Promise.resolve(new Map()),
+          fetchDepartmentIndex(ctx.workspace.slug),
           fetchAllIssues(ctx.workspace.slug, ctx.attendance.id),
         ]);
         const shifts = issues.map(toShift);
