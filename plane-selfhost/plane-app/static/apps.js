@@ -1,6 +1,7 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
 // "Org chart" item in Plane's sidebar, and two things on Plane's Members settings page: the disabled
-// role select of an instance admin and the "Resend invite" button of a pending invitation. Loaded by the one script tag added to Plane's index.html
+// role select of an instance admin, and the "Resend invite" button and the expiry of a pending
+// invitation (plus the reason on the page an expired invitation link opens). Loaded by the one script tag added to Plane's index.html
 // (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
 // in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
@@ -338,17 +339,21 @@
   // invitation's row is the one holding an <h4> with the invited address (members are in <tr>s,
   // invitations are not) and a role select. The button is added at the end of the row's right-hand
   // group (badge, role, more actions) and shown first in it (order:-1), so React's own children
-  // keep their places. A click asks org-api (POST /org/api/members/invitations/resend), which
+  // keep their places. A click asks org-api (POST /org/api/invitations/resend), which
   // withdraws the invitation and sends a new one through Plane. Plane's page would still hold the
   // old one (its "Copy link" and "Remove" would point at nothing), so the page is reloaded and the
   // outcome is shown after the reload.
+  // Invitations are valid for 7 days (org/invitations.py). Next to the button the row says "Expired"
+  // or "Expires in N days", from GET /org/api/invitations, read once per workspace and again when
+  // a row shows an address the list does not have (somebody was just invited).
   const RESEND = 'data-resend-invite';
   const RESEND_LABEL = 'Resend invite';
-  const RESEND_TITLE = 'Sends the invitation email again, with a new link. The link in the earlier email stops working.';
+  const RESEND_TITLE = 'Sends the invitation email again, with a new link valid for 7 days. The link in the earlier email stops working.';
+  const EXPIRY = 'data-invite-expiry';
   const RESEND_FLASH = 'northwind.resend-invite';
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   let shown = null;                 // the notice on screen; inject() puts it back when React's first render drops it
-  function notice(text, ok) {
+  function notice(text, ok, stay) {
     if (shown) shown.remove();
     const box = shown = document.createElement('div');
     const close = () => { if (shown === box) shown = null; box.remove(); };
@@ -360,7 +365,7 @@
       + 'font:13px/1.45 inherit;color:#fff;background:#1b1f24;box-shadow:0 6px 24px rgba(0,0,0,.28);border-left:4px solid ' + (ok ? '#1baf7a' : '#d03b3b') + ';';
     box.addEventListener('click', close);
     document.body.appendChild(box);
-    setTimeout(close, ok ? 8000 : 15000);
+    if (!stay) setTimeout(close, ok ? 8000 : 15000);
   }
   function showFlash() {
     let flash = null;
@@ -370,7 +375,7 @@
   function resendInvite(slug, email, btn) {
     const again = () => { btn.disabled = false; btn.textContent = RESEND_LABEL; btn.style.opacity = ''; };
     btn.disabled = true; btn.textContent = 'Sending…'; btn.style.opacity = '.6';
-    fetch('/org/api/members/invitations/resend?workspace=' + encodeURIComponent(slug), {
+    fetch('/org/api/invitations/resend?workspace=' + encodeURIComponent(slug), {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }),
     })
       .then((r) => r.json().catch(() => ({})).then((d) => ({ ok: r.ok, status: r.status, d: d || {} })))
@@ -384,28 +389,93 @@
       })
       .catch(() => { notice('The invitation to ' + email + ' was not sent again: the server did not answer.', false); again(); });
   }
+  let invitesFor = null;            // the workspace slug the list below was read for
+  let invites = new Map();          // invited address -> {sent_at, expires_at, expired}
+  let invitesAsked = new Set();     // addresses on screen when the list was last asked for
+  let invitesLoading = false;
+  function loadInvites(slug, emails) {
+    if (invitesFor !== slug) { invites = new Map(); invitesAsked = new Set(); }
+    invitesFor = slug; invitesLoading = true;
+    emails.forEach((e) => invitesAsked.add(e));
+    fetch('/org/api/invitations?workspace=' + encodeURIComponent(slug), { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && invitesFor === slug) invites = new Map((d.invitations || []).map((i) => [String(i.email).toLowerCase(), i])); })
+      .catch(() => { /* no expiry shown; the server still refuses an expired invitation */ })
+      .then(() => { invitesLoading = false; if (invitesFor === slug) resendButtons(); });
+  }
+  function expiryText(inv) {
+    const left = new Date(inv.expires_at).getTime() - Date.now();
+    if (inv.expired || !(left > 0)) return 'Expired';
+    const hours = Math.ceil(left / 3600000);
+    if (hours <= 24) return 'Expires in ' + hours + (hours === 1 ? ' hour' : ' hours');
+    return 'Expires in ' + Math.ceil(left / 86400000) + ' days';
+  }
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   function resendButtons() {
     const page = MEMBERS_PAGE.exec(location.pathname);
     if (!page) return;
+    const seen = [];
     for (const h of document.querySelectorAll('h4')) {
       if (h.closest('tr') || !EMAIL.test(h.textContent.trim())) continue;
       const left = h.parentElement && h.parentElement.parentElement;
       const row = left && left.parentElement;
       const group = row && row.lastElementChild;
-      if (!group || group === left || !group.querySelector('[aria-haspopup="listbox"]') || group.querySelector('[' + RESEND + ']')) continue;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.setAttribute(RESEND, '');
-      btn.textContent = RESEND_LABEL;
-      btn.title = RESEND_TITLE;
-      btn.style.cssText = 'order:-1;font:inherit;white-space:nowrap;padding:2px 8px;border-radius:4px;cursor:pointer;color:inherit;background:transparent;'
-        + 'border:1px solid color-mix(in srgb, currentColor 30%, transparent);';
-      btn.addEventListener('click', (e) => {
-        e.preventDefault(); e.stopPropagation();
-        resendInvite(page[1], h.textContent.trim(), btn);    // the address the row shows now
-      });
-      group.appendChild(btn);
+      if (!group || group === left || !group.querySelector('[aria-haspopup="listbox"]')) continue;
+      const email = h.textContent.trim().toLowerCase();
+      seen.push(email);
+      if (!group.querySelector('[' + RESEND + ']')) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute(RESEND, '');
+        btn.textContent = RESEND_LABEL;
+        btn.title = RESEND_TITLE;
+        btn.style.cssText = 'order:-1;font:inherit;white-space:nowrap;padding:2px 8px;border-radius:4px;cursor:pointer;color:inherit;background:transparent;'
+          + 'border:1px solid color-mix(in srgb, currentColor 30%, transparent);';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          resendInvite(page[1], h.textContent.trim(), btn);    // the address the row shows now
+        });
+        group.appendChild(btn);
+      }
+      const inv = invitesFor === page[1] ? invites.get(email) : null;
+      let label = group.querySelector('[' + EXPIRY + ']');
+      if (!inv) { if (label) label.remove(); continue; }
+      const text = expiryText(inv);
+      if (!label) {
+        label = document.createElement('span');
+        label.setAttribute(EXPIRY, '');
+        label.style.cssText = 'order:-2;white-space:nowrap;';
+        group.appendChild(label);
+      }
+      if (label.textContent !== text) {                       // only when it changes: writing it is a DOM change too
+        const over = text === 'Expired';
+        label.textContent = text;
+        label.setAttribute(EXPIRY, over ? 'expired' : 'valid');
+        label.style.color = over ? '#d03b3b' : '';
+        label.style.fontWeight = over ? '600' : '';
+        label.style.opacity = over ? '' : '.7';
+        label.title = 'Sent ' + when(inv.sent_at) + '. ' + (over ? 'Expired ' : 'Valid until ') + when(inv.expires_at)
+          + (over ? '; it can no longer be accepted. Resend invite sends a new one.' : '.');
+      }
     }
+    if (seen.length && !invitesLoading && (invitesFor !== page[1] || seen.some((e) => !invites.has(e) && !invitesAsked.has(e)))) loadInvites(page[1], seen);
+  }
+
+  // ---- the page an invitation link opens (/workspace-invitations/?invitation_id=&slug=&token=) ----
+  // For an expired invitation Plane's page only says "This invitation link is not active anymore."
+  // (org-api answers its request with 410). Ask the same question and show the reason it gives.
+  const INVITE_LINK = /^\/workspace-invitations\/?$/;
+  let linkChecked = null;
+  function expiredLink() {
+    if (!INVITE_LINK.test(location.pathname) || linkChecked === location.search) return;
+    linkChecked = location.search;
+    const q = new URLSearchParams(location.search);
+    const id = q.get('invitation_id'), slug = q.get('slug');
+    if (!id || !slug) return;
+    fetch('/api/workspaces/' + encodeURIComponent(slug) + '/invitations/' + encodeURIComponent(id) + '/join/', { credentials: 'same-origin' })
+      .then((r) => (r.status === 410 ? r.json() : null))
+      .then((d) => { if (d && d.error_code === 'INVITATION_EXPIRED' && d.error) notice(d.error, false, true); })
+      .catch(() => { /* Plane's own message stays */ });
   }
 
   function inject() {
@@ -414,6 +484,7 @@
     sync();
     lockRoles();
     resendButtons();
+    expiredLink();
     if (shown && !shown.isConnected) document.body.appendChild(shown);
   }
   const observer = new MutationObserver(() => inject());

@@ -30,6 +30,7 @@ import core
 from core import ApiError, Ctx, connect, dumps
 
 import home  # noqa: F401  (registers its routes)
+import invitations  # noqa: F401  (registers its routes)
 import members  # noqa: F401  (registers its routes)
 import notify  # noqa: F401  (registers its routes)
 import orgchart  # noqa: F401  (registers its routes)
@@ -96,6 +97,10 @@ class Handler(BaseHTTPRequestHandler):
         log.info("%s " + fmt, self.client_address[0], *args)
 
     def send_json(self, code, payload):
+        if code == 204:                    # handed on from Plane (invitations.py): "No Content" carries no body
+            self.send_response(code)
+            self.send_header("Cache-Control", "no-store")
+            return self.end_headers()
         body = dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")

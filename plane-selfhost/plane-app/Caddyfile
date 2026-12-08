@@ -126,6 +126,26 @@
 		reverse_proxy org-api:8080
 	}
 
+	# Invitations expire after 7 days: Plane's two ways of accepting an invitation go to org-api first,
+	# which refuses an expired one and otherwise hands the request on to Plane (org/invitations.py).
+	# @invitejoin is the page the link in the email opens; @myinvites is the signed-in person's own list.
+	@invitejoin {
+		method GET POST
+		path_regexp invitejoin ^/api/workspaces/([^/]+)/invitations/([^/]+)/join/?$
+	}
+	handle @invitejoin {
+		rewrite * /org/api/invitations/join?workspace={re.invitejoin.1}&invitation={re.invitejoin.2}
+		reverse_proxy org-api:8080
+	}
+	@myinvites {
+		method GET POST
+		path /api/users/me/workspaces/invitations /api/users/me/workspaces/invitations/
+	}
+	handle @myinvites {
+		rewrite * /org/api/invitations/mine
+		reverse_proxy org-api:8080
+	}
+
   redir /spaces /spaces/ permanent
 	reverse_proxy /spaces/* space:3000
 
