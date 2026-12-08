@@ -19,10 +19,6 @@ from core import ApiError, route
 SETTINGS = {
     "level_term": ("Level", "text", 1, 30, "What a step of the ladder is called",
                    "Level, Band, Grade, or the company's own word. The org chart pages use it in their labels."),
-    "salary_currency": ("", "text", 0, 8, "Salary currency",
-                        "Shown next to the salary limit of each step of the ladder, for example USD, EUR or AED."),
-    "salary_period": ("year", "choice", ("year", "month"), None, "Salary limits are per",
-                      "Whether the salary limits are yearly or monthly amounts."),
     "open_task_limit": (10, "int", 1, 200, "Open tasks before a warning",
                         "Assigning to someone who already has this many open tasks asks for a confirmation; "
                         "taking a task from the queue is refused at this number."),
@@ -92,10 +88,9 @@ def plural(word):
 
 
 def terms(conn, workspace_id):
-    """The company's own words and units, for the pages: what a level is called and how pay is shown."""
+    """The company's own word for a step of the ladder, for the pages: singular and plural."""
     term = get(conn, workspace_id, "level_term")
-    return {"level": term, "levels": plural(term), "salary_currency": get(conn, workspace_id, "salary_currency"),
-            "salary_period": get(conn, workspace_id, "salary_period")}
+    return {"level": term, "levels": plural(term)}
 
 
 def put(conn, workspace_id, key, value):

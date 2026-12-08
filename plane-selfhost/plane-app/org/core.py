@@ -30,6 +30,14 @@ class ApiError(Exception):
         self.code, self.message, self.extra = code, message, extra
 
 
+class Raw:
+    """A handler's answer that is not JSON: a status, headers and bytes, written as they are
+    (setup.py hands God mode's form and Plane's redirect through)."""
+
+    def __init__(self, status, headers=(), body=b""):
+        self.status, self.headers, self.body = status, list(headers), body
+
+
 def connect():
     return psycopg.connect(DSN, row_factory=dict_row)
 
@@ -57,13 +65,14 @@ def dumps(value):
 ROUTES = []
 
 
-def route(method, pattern, write=False, auth=True):
+def route(method, pattern, write=False, auth=True, raw=False):
     """Register a handler. `pattern` is a path under /org/api with {name} placeholders for UUIDs,
-    e.g. "/roles/{id}". Handlers take a Ctx and return a JSON-able payload (or (status, payload))."""
+    e.g. "/roles/{id}". Handlers take a Ctx and return a JSON-able payload (or (status, payload)),
+    or a Raw. With raw=True the body is not parsed as JSON: it is on ctx.raw as it came."""
     regex = re.compile("^/org/api" + re.sub(r"\{(\w+)\}", lambda m: f"(?P<{m.group(1)}>{UUID_RE})", pattern) + "$")
 
     def register(fn):
-        ROUTES.append((method, regex, fn, {"write": write, "auth": auth}))
+        ROUTES.append((method, regex, fn, {"write": write, "auth": auth, "raw": raw}))
         return fn
     return register
 
@@ -71,10 +80,11 @@ def route(method, pattern, write=False, auth=True):
 class Ctx:
     """One request: who is calling, in which workspace, with what input."""
 
-    def __init__(self, conn, user, ws, member_role, query, body, params, cookie=None, host=None, headers=None):
+    def __init__(self, conn, user, ws, member_role, query, body, params, cookie=None, host=None, headers=None, raw=b""):
         self.conn, self.user, self.ws, self.member_role = conn, user, ws, member_role
         self.query, self.body, self.params = query, body, params
         self.cookie, self.host, self.headers = cookie, host, headers or {}
+        self.raw = raw                      # the body as it came, for a raw route (setup.py)
         self._today = None
 
     @property

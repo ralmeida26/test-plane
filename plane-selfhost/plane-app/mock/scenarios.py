@@ -15,11 +15,16 @@ the inbox, duplicates, saved filters, search, bulk reassign, escalation, recurri
 clock (one open shift, who is in, the flag, a manager's fix, hours).
 
 What a run leaves behind even without --keep:
-  - two more workspaces, /scenario-corporate and /scenario-bands, created on the first run with the
-    example structures imported (people the checks add there get an end date at once);
+  - two more workspaces, /scenario-corporate and /scenario-bands, created on the first run the way
+    God mode creates one (through Plane's ORM, seed.create_workspace_as_instance_admin: the web app
+    cannot create a workspace), with the example structures imported (people the checks add there
+    get an end date at once);
   - in the mock workspace: rows in the role map's history and the audit log (one person is moved to
     another department and back and gets an end date that is cleared again, her own open tasks are
-    handed back to her; a role and a person are added and retired), a new key on the intake
+    handed back to her; a role and a person are added and retired), the invitations the chart
+    checks leave in workspace_member_invites (invite first: nobody is added to the chart before
+    they were invited, so the checks write one as Plane's members page would, without sending the
+    email; they expire after 7 days), a new key on the intake
     template "New motor claim" (the previous key stops working), soft-deleted work items, a retired
     task type with its Plane label, and notifications in the mock people's inboxes;
   - the rules are run several times (POST /org/api/rules/run), which is what the scheduler does
@@ -383,10 +388,18 @@ def tasks_scenarios(args):
 
 
 def psql(sql):
-    """One statement in Plane's database (only used to back-date a scenario's own work item: Plane's
-    API cannot create a shift, or close a ticket, in the past)."""
+    """One statement in Plane's database (used to back-date a scenario's own work item, which Plane's
+    API cannot do, and to leave an invitation without sending its email)."""
     return seed.compose_exec("plane-db", {}, sql, "sh", "-c",
                              'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+
+
+def invite(slug, email):
+    """An open invitation to the workspace, as Plane's members page leaves it (the chart adds nobody
+    who was not invited). Written straight to the table: Plane's endpoint would email the address."""
+    psql(f"INSERT INTO workspace_member_invites (id, email, accepted, token, role, workspace_id, created_at, updated_at) "
+         f"SELECT gen_random_uuid(), '{email}', false, md5(random()::text), 15, id, now(), now() FROM workspaces WHERE slug = '{slug}'")
+    return email
 
 
 # --------------------------------------------------------------------------- tickets from anyone to anyone
@@ -631,9 +644,9 @@ def chart_scenarios(args):
     st = ok("priya", "GET", "/org/api/structure")
     member = ok("grace", "GET", "/org/api/structure")
     R.check("HR (a role that may edit the chart) gets the edit rights", st["can_edit"] and not st["is_admin"], (st["can_edit"], st["is_admin"]))
-    R.check("a member sees the chart but not the salary limits or the HR lists",
+    R.check("a member sees the chart but not the HR lists",
             not member["can_edit"] and len(member["roles"]) == len(st["roles"]) and "pending_changes" not in member
-            and all("salary_min" not in l for l in member["levels"]), sorted(member["levels"][0]))
+            and "members" not in member, sorted(member))
     level = {l["name"]: l for l in st["levels"]}
     dept = {d["name"]: d for d in st["departments"]}
     role = {r["name"]: r for r in st["roles"]}
@@ -657,7 +670,14 @@ def chart_scenarios(args):
         R.check("the new role is in the department's tree at once, vacant", fresh["vacant"] and fresh["reports_to_role_id"] == role["Claims Team Lead"]["id"])
         status, data = call("priya", "PATCH", f"/org/api/roles/{role['Claims Team Lead']['id']}", {"reports_to_role_id": made_role["id"]})
         R.check("a role cannot report to one of the roles below it", status == 400, (status, data))
-        person = {"full_name": f"Scenario Person {STAMP}", "role_id": made_role["id"]}
+        email = f"scenario.person.{STAMP}@example.invalid"
+        person = {"full_name": f"Scenario Person {STAMP}", "email": email, "role_id": made_role["id"]}
+        status, data = call("priya", "POST", "/org/api/people?dry_run=1", person)
+        R.check("invite first: nobody is added to the chart before they were invited to the workspace",
+                status == 400 and f"Invite {email} to the workspace first" in str(data), (status, data))
+        invite(SLUG, email)
+        R.check("an open invitation is listed for the editors as waiting to be added",
+                email in {i["email"] for i in ok("priya", "GET", "/org/api/structure").get("invited", [])})
         preview = ok("priya", "POST", "/org/api/people?dry_run=1", person)["preview"]
         R.check("the review step shows where the person lands and who their manager is, before anything is saved",
                 preview["department"]["name"] == "Claim handling" and preview["manager"]["name"] == "Carol Singh"
@@ -665,6 +685,8 @@ def chart_scenarios(args):
         made_person = ok("priya", "POST", "/org/api/people", person)["person"]
         view = ok("priya", "GET", f"/org/api/people/{made_person['id']}")
         R.check("saved, the person reports to the holder of the reporting role", view["manager"]["full_name"] == "Carol Singh", view["manager"])
+        R.check("once on the chart, the invitation is no longer listed as waiting",
+                email not in {i["email"] for i in ok("priya", "GET", "/org/api/structure").get("invited", [])})
         status, data = call("priya", "DELETE", f"/org/api/roles/{made_role['id']}")
         R.check("a role cannot be retired while a person holds it", status == 400, (status, data))
         entries = ok("priya", "GET", f"/org/api/audit?area=chart&entity={made_person['id']}")["entries"]
@@ -682,17 +704,23 @@ def chart_scenarios(args):
 
     # ---- the same rules on two other companies, imported from a file ------------------------------
     mine = {w["slug"] for w in seed.as_list(ok("maya", "GET", "/api/users/me/workspaces/"))}
+    status, data = call("maya", "POST", "/api/workspaces/", {"name": f"Scenario {STAMP}", "slug": f"scenario-web-{STAMP}", "organization_size": "2-10"})
+    R.check("the web app cannot create a workspace, only God mode can (403 WORKSPACE_CREATION_IN_GOD_MODE_ONLY)",
+            status == 403 and isinstance(data, dict) and data.get("error_code") == "WORKSPACE_CREATION_IN_GOD_MODE_ONLY", (status, data))
     for n, (slug, title, filename) in enumerate(SCENARIO_COMPANIES, start=3):
         R.group(f"Chart {n}. Another company's structure, imported from {filename}")
         doc = json.load(open(os.path.join(HERE, filename)))
         if slug not in mine:
-            status, data = call("maya", "POST", "/api/workspaces/", {"name": title, "slug": slug, "organization_size": "2-10"})
-            if status == 403 and isinstance(data, dict) and data.get("error_code") == "WORKSPACE_LIMIT_REACHED":
-                R.note("an installation holds one workspace: set MAX_WORKSPACES=3 (or 0, no limit) in plane-app/plane.env "
-                       "and recreate org-api to run this part")
+            try:                                            # as God mode would: through Plane's ORM, owned by the instance admin
+                status, data = 201, seed.create_workspace_as_instance_admin(title, slug, seed.ADMIN["email"])
+            except RuntimeError as exc:
+                status, data = 403, str(exc)
+                if "limited to" in data:
+                    R.note("an installation holds one workspace: set MAX_WORKSPACES=3 (or 0, no limit) in plane-app/plane.env "
+                           "and recreate org-api to run this part")
             if not R.check(f"a second workspace exists for it (/{slug})", status in (200, 201), (status, data)):
                 continue
-            R.note(f"created the workspace /{slug}; it stays for later runs")
+            R.note(f"created the workspace /{slug} as God mode would; it stays for later runs")
         at = lambda path: path + ("&" if "?" in path else "?") + "workspace=" + slug
         first = ok("maya", "POST", at("/org/api/structure/import"), doc)
         again = ok("maya", "POST", at("/org/api/structure/import"), doc)
@@ -737,7 +765,8 @@ def chart_scenarios(args):
         people = []
         try:
             if len(chain) >= 3:
-                boss = ok("maya", "POST", at("/org/api/people"), {"full_name": f"Scenario Boss {STAMP}", "role_id": chain[-1]["id"]})["person"]
+                boss = ok("maya", "POST", at("/org/api/people"), {"full_name": f"Scenario Boss {STAMP}", "role_id": chain[-1]["id"],
+                                                                   "email": invite(slug, f"scenario.boss.{STAMP}@example.invalid")})["person"]
                 people.append(boss)
                 preview = ok("maya", "POST", at("/org/api/people?dry_run=1"), {"full_name": f"Scenario Junior {STAMP}", "role_id": leaf["id"]})["preview"]
                 R.check(f"with \"{chain[1]['name']}\" vacant, someone new under it still has a manager: whoever answers for a role above",
@@ -745,10 +774,8 @@ def chart_scenarios(args):
         finally:
             for p in people:
                 ok("maya", "PATCH", at(f"/org/api/people/{p['id']}"), {"end_date": date.today().isoformat()})
-        if any(isinstance(l, dict) and "salary_max" in l for l in doc["levels"]):
-            want_pay = {l["name"]: (l.get("salary_min"), l.get("salary_max")) for l in doc["levels"]}
-            got_pay = {l["name"]: (l["salary_min"] and float(l["salary_min"]), l["salary_max"] and float(l["salary_max"])) for l in st["levels"]}
-            R.check("each step carries its salary limit", all(got_pay[k] == tuple(v and float(v) for v in want_pay[k]) for k in want_pay), got_pay)
+        if doc.get("level_term"):
+            R.check("the company's word for a step of the ladder travels with the document", st["terms"]["level"] == doc["level_term"], st["terms"])
             titles = {}
             for r in st["roles"]:
                 titles.setdefault(level_name[r["level_id"]], {}).setdefault(dept_name[r["department_id"]], []).append(r["name"])

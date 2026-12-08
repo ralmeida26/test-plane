@@ -94,8 +94,8 @@ Plane CE has no org chart or time tracking, so the seed uses what Plane does hav
   on every service start. Every change to the chart is written to an audit
   table (`custom_audit`) with the values before and after. The whole structure
   can be exported and imported as one JSON file
-  (`GET /org/api/structure/export`, `POST /org/api/structure/import`, or the
-  Structure tab of `/org`), so another company starts from a file:
+  (`GET /org/api/structure/export`, `POST /org/api/structure/import`; the
+  `/org` page has no import or export buttons), so another company starts from a file:
   `plane-app/mock/structure.json` is Northwind's, and
   `plane-app/mock/structure-example-corporate.json` is a differently shaped one.
   The earlier person-reports-to-person table, `custom_org_chart`, is no longer
@@ -168,7 +168,7 @@ only runs for workspaces that have the Tasks project and the system user.
 
 Limits and thresholds (open-task limit, flag hours, fix window, escalation
 and archive days, usual clock-in and late clock-out times, the company's word
-for a ladder step, the salary currency and period) are per-workspace settings
+for a ladder step) are per-workspace settings
 on the Admin page (`custom_setting`). Notifications are in-app; each person
 can choose email or both, which is stored but **no email is sent yet**.
 
@@ -306,6 +306,12 @@ Sign-in details for the mock accounts are in `plane-app/mock/mock-users.json`
 (all share one password). Your own Plane account was added to the workspace as
 an admin and to every project.
 
+**Caveat (2026-12-08):** the web app takes unique codes only, no passwords, so the seed's sign-up
+and sign-in of the mock accounts (`/auth/sign-up/`, `/auth/sign-in/` with the shared password) and
+the scenarios' sign-ins are refused by Plane until they sign in another way (a session made through
+Plane's shell in the `api` container, or the code Plane keeps in Redis). `--reset-passwords` is
+pointless meanwhile.
+
 Re-run the seed any time; it is idempotent:
 
 ```bash
@@ -317,7 +323,7 @@ python3 -I plane-app/mock/seed.py --invite you@example.com
   chart as Head of Claims under Maya, with Carol, Alice and David reporting to it.
 * `--workspace-name` / `--workspace-slug` choose the company name and URL slug.
 * `--structure FILE` loads another role map instead of `mock/structure.json`
-  (same format as the export on the Structure tab of `/org`).
+  (same format as `GET /org/api/structure/export`).
 * `--shifts-only` regenerates just the mock shifts, relative to today, replacing
   the previous `mock-data` ones and leaving real shifts alone.
 * OKR periods are computed from today, so a re-run in a new quarter creates the
@@ -332,7 +338,8 @@ plane-app/
   Caddyfile            proxy config: stock Caddyfile + the /home, /tasks, /admin, /clock, /blank, /leave, /approvals, /okrs, /org, /org/api, /docs, /docs/pdf, /apps/launcher.js, /apps/lib.js and /apps/lib.css routes
   docker-compose.yaml  stock compose file + two proxy mounts, the web index.html mount, and the org-api service
   plane.env.example    plane.env with the generated secrets replaced by placeholders (committed; plane.env itself is not)
-  make-env.sh          writes plane.env from plane.env.example with fresh secrets (run once on a new machine)
+  make-env.sh          writes plane.env from plane.env.example with fresh secrets (run once on a new machine);
+                       the SMTP block at the end of plane.env is yours to fill in before the first start
   static/home.html     home page (my work, my clock, notifications; team and HR sections)
   static/tasks.html    tasks and tickets page
   static/admin.html    admin page (set up, task types, intake templates, settings, audit log)
@@ -373,7 +380,7 @@ plane-app/
   org/tests/           unit tests of the rules and tests of every endpoint against the database
   mock/structure.json  the mock company's role map, loaded by seed.py
   mock/structure-example-corporate.json  a second, differently shaped company (CEO > VP > AVP > Senior manager > Analyst)
-  mock/structure-example-bands.json      a third: Band 8 … Band 1 with salary limits, different job titles per department on one band
+  mock/structure-example-bands.json      a third: Band 8 … Band 1, different job titles per department on one band
   mock/seed.py         mock data generator
   mock/scenarios.py    end-to-end checks that sign in as the mock people and drive every flow
   mock/mock-users.json mock account credentials (written by seed.py)
@@ -415,11 +422,15 @@ python3 -I plane-app/mock/scenarios.py
 python3 -I plane-app/mock/scenarios.py --only chart,tickets --quick
 ```
 
-An installation holds one workspace (`MAX_WORKSPACES`, read by `org-api`), and
-the chart group creates two more: put `MAX_WORKSPACES=3` (or `0`, no limit) in
-`plane-app/plane.env` and recreate `org-api` before a first run, and take it out
-again afterwards. The seed creates its workspace through the same request, so
-on an installation that already has another workspace it needs the same.
+Workspaces are created in God mode only (`org-api` refuses the web app's
+request), and an installation holds one (`MAX_WORKSPACES`, read by `org-api`).
+The seed and the scenarios create theirs the way God mode does, through Plane's
+ORM in the `api` container, owned by the instance admin
+(`seed.create_workspace_as_instance_admin`), and ask `org-api` for the limit
+first. The chart group creates two more workspaces: put `MAX_WORKSPACES=3` (or
+`0`, no limit) in `plane-app/plane.env` and recreate `org-api` before a first
+run, and take it out again afterwards. The seed needs the same on an
+installation that already has another workspace.
 
 Groups: `chart` (who may edit, the role-map rules, and the same rules on the
 two example companies imported into the workspaces `/scenario-corporate` and
@@ -457,12 +468,29 @@ On the new machine, with Docker Desktop and Python 3 installed:
 git clone <repository url> test-plane
 cd test-plane/plane-selfhost
 plane-app/make-env.sh   # writes plane-app/plane.env from plane.env.example with fresh secrets
+# fill in the SMTP block at the end of plane-app/plane.env (EMAIL_HOST, EMAIL_PORT, EMAIL_HOST_USER,
+# EMAIL_HOST_PASSWORD, EMAIL_FROM, EMAIL_USE_TLS or EMAIL_USE_SSL): the first account needs it
 ./setup.sh start        # pulls the v1.5.0 images (setup.sh reads APP_RELEASE from plane.env) and starts everything
 ```
 
-Then open http://localhost. On a fresh instance Plane first asks you to set up the instance (an
-admin account, at http://localhost/god-mode); create your own account after that and seed the mock
-company with its email:
+Then open http://localhost. On a fresh instance Plane first asks you to set up the instance (your
+admin account, at http://localhost/god-mode). **Invite first holds for that account too**: the form
+asks for your email alone and emails you a link (`org-api` sends it with the instance's SMTP
+settings, which Plane loads from `plane.env` on the first start); nothing is saved until you open
+the link, valid for 7 days, in the browser where you want to finish. That browser gets the full form
+(name, company, password), and no other browser can submit it: knowing the address is not enough.
+Plane wants a long password, a phrase of several unrelated words: a short one built on a word, a
+name or a year is refused as too weak even when it ticks the checklist, and the notice above the
+form says so (God mode itself says nothing). Without working email settings the form says so and
+the instance cannot be set up. **Sign-up and
+sign-in go by unique code only**: the web app takes no password (`ENABLE_EMAIL_PASSWORD=0` and
+`ENABLE_MAGIC_LINK_LOGIN=1` in `plane.env`, loaded at the first start; God mode → Authentication
+afterwards), so an invited address is taken only by whoever reads its inbox. That goes for you too:
+the password from the setup form is God mode's (http://localhost/god-mode), and the web app emails
+you a code (until 2026-12-08 Plane sent an account with a password to a password form it then
+refused; `org-api` corrects that at the email step). Workspaces are created
+in God mode only: create the company's there (God mode → Workspaces), or let the seed do it the
+same way, and seed the mock company with your email:
 
 ```bash
 python3 -I plane-app/mock/seed.py --invite you@example.com

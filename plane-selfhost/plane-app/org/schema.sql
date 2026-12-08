@@ -1,6 +1,24 @@
 -- Custom tables, not part of Plane. They live in Plane's own PostgreSQL database and are read and
 -- written only by plane-app/org/ (the org-api service), reached through the proxy at /org/api/.
--- Idempotent: safe to run on every start. Every table is scoped to a workspace (= one company).
+-- Idempotent: safe to run on every start. Every table is scoped to a workspace (= one company),
+-- except custom_setup_invitation, which is about the instance before it has one.
+
+-- --------------------------------------------------------------------------------------------
+-- Invite first for the first account too (org/setup.py): God mode's instance setup form sends an
+-- invitation to the address typed and goes on only once its link was opened. One row per email
+-- sent; accepted_at when the link was opened, used_at when the account was then created.
+CREATE TABLE IF NOT EXISTS custom_setup_invitation (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email        text NOT NULL,
+    token        text NOT NULL UNIQUE,
+    first_name   text,
+    last_name    text,
+    company      text,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    accepted_at  timestamptz,
+    used_at      timestamptz
+);
+CREATE INDEX IF NOT EXISTS custom_setup_invitation_email ON custom_setup_invitation (email, created_at DESC);
 
 -- --------------------------------------------------------------------------------------------
 -- Legacy: person-reports-to-person. Superseded by the role map below; kept so that an instance
@@ -47,10 +65,9 @@ CREATE TABLE IF NOT EXISTS custom_level (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS custom_level_name_unique ON custom_level (workspace_id, lower(name)) WHERE retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS custom_level_rank_idx ON custom_level (workspace_id, rank);
--- The pay band of a level: the lowest and highest salary of the roles on it (either may be empty).
--- Currency and period (per year / per month) are workspace settings; only chart editors see these.
-ALTER TABLE custom_level ADD COLUMN IF NOT EXISTS salary_min numeric(14, 2) CHECK (salary_min >= 0);
-ALTER TABLE custom_level ADD COLUMN IF NOT EXISTS salary_max numeric(14, 2) CHECK (salary_max >= 0);
+-- 2026-12-08: the pay band of a level (salary_min, salary_max) was removed; an installation that had it loses the columns.
+ALTER TABLE custom_level DROP COLUMN IF EXISTS salary_min;
+ALTER TABLE custom_level DROP COLUMN IF EXISTS salary_max;
 COMMENT ON TABLE custom_level IS 'Custom (not Plane): the company''s ladder of levels, top (rank 1) to bottom, with the default permissions of each level.';
 
 -- A department is a named unit with one lead role. Which department sits above it is not stored:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "_comment": "A second, differently shaped company, to show that the role map is not tied to the mock company: five levels (CEO > VP > AVP > Senior manager > Analyst), one branch that uses every level and one that skips a level. Import it into an empty workspace on the Structure tab of /org, or with seed.py --structure. No people: add them on the People tab.",
+  "_comment": "A second, differently shaped company, to show that the role map is not tied to the mock company: five levels (CEO > VP > AVP > Senior manager > Analyst), one branch that uses every level and one that skips a level. Load it into an empty workspace with seed.py --structure or POST /org/api/structure/import. No people: add them on the People tab of /org.",
   "levels": [
     { "name": "CEO" },
     { "name": "VP" },

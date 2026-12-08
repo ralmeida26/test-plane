@@ -490,9 +490,10 @@
   }
 
   // ---- Plane's /create-workspace page: why there is no form ----------------------------------
-  // An installation holds one workspace (org/workspaces.py). At the limit Plane's own pages take
-  // their "Create workspace" entries away and this page shows Plane's "disabled" card, whose text
-  // names the instance admin; the notice gives the real reason, from GET /org/api/workspaces/limit.
+  // Workspaces are created in God mode only, and an installation holds one (org/workspaces.py).
+  // Plane's own pages take their "Create workspace" entries away and this page shows Plane's
+  // "disabled" card, whose text names the instance admin: the right reason. At the limit, when God
+  // mode creates none either, the notice adds that reason, from GET /org/api/workspaces/limit.
   // It goes again when the person leaves the page.
   const CREATE_WORKSPACE = /^\/create-workspace\/?$/;
   let limitNotice = null;           // the notice this page put up, or true while the answer is awaited

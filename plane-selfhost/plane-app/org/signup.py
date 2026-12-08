@@ -1,15 +1,14 @@
-"""Sign-up and sign-in by invitation, once the installation has its workspace.
+"""Sign-up and sign-in by invitation.
 
 Plane lets anybody create an account: on its sign-in and sign-up pages a person types an email
 address, the page asks POST /auth/email-check/ whether the address has an account, and then shows
-the password step: to sign up for a new address, to sign in for one that has an account. With one
-workspace per installation (workspaces.py) neither is of any use to somebody who is not in a
+the password step: to sign up for a new address, to sign in for one that has an account. Workspaces
+are created in God mode only (workspaces.py), so neither is of any use to somebody who is not in a
 workspace and was not invited to one: there is nothing to join and nothing can be created, which
 the person only finds out after the password step.
 
 So the proxy (Caddyfile) sends the email step here. Plane's answer is passed on as it is, except
-on an installation that has reached its workspace limit, for an address that is in no workspace
-and has no invitation waiting. That is refused, in the shape of Plane's own "sign-up disabled"
+for an address that is in no workspace and has no invitation waiting. That is refused, in the shape of Plane's own "sign-up disabled"
 error (error_code 5015) so that Plane's page stays on the email step and shows its banner, and
 with the reason in `error`, which apps.js writes into that banner:
 
@@ -28,20 +27,32 @@ with the reason in `error`, which apps.js writes into that banner:
   POST /org/api/signup/email-check      was POST /auth/email-check/     {"email"}
 
 Left to Plane: an account that is a member of a workspace or an instance admin, an address with an
-invitation that can still be accepted (new or not: an account has to sign in to accept it), a
-caller who is signed in (the profile page asks the same question before an email change), and an
-installation below its workspace limit (the first workspace has to be created by somebody).
-Plane's sign-up and sign-in requests themselves (POST /auth/sign-up/, /auth/sign-in/, form posts)
+invitation that can still be accepted (new or not: an account has to sign in to accept it), and a
+caller who is signed in (the profile page asks the same question before an email change). Plane's
+sign-up and sign-in requests themselves (POST /auth/sign-up/, /auth/sign-in/, form posts)
 are not looked at: Plane's pages cannot send them without passing the email step.
+
+The answer itself is corrected in one case. The instance takes unique codes only, no password
+(ENABLE_EMAIL_PASSWORD=0, ENABLE_MAGIC_LINK_LOGIN=1 and an EMAIL_HOST: God mode → Authentication and
+Email, the instance_configurations rows, read as mail.py reads the email settings). Plane's email
+step does not look at that: for an account that has a password (users.is_password_autoset false:
+the instance admin, who set one in the setup form; the seed's accounts) it answers
+{"status": "CREDENTIAL"}, which sends the page to the password form, and the password sign-in is
+then refused (EMAIL_PASSWORD_AUTHENTICATION_DISABLED, 5056), with no way to the code. Seen on
+2026-12-08: the instance admin could not sign in to the web app after setting up the instance. So
+whenever the instance takes codes only, every answer that gets past this step says "MAGIC_CODE",
+and the page goes on to the code (POST /auth/magic-generate/, then /auth/magic-sign-in/), which
+Plane accepts for an account that has a password too. God mode's own sign-in keeps the password.
 """
 
 import invitations
+import mail
 import plane
-import workspaces
 from core import ApiError, route
 
 SIGNUP_DISABLED = 5015          # Plane's AUTHENTICATION_ERROR_CODES["SIGNUP_DISABLED"]: its page shows a banner for it
 HANDED_ON = ("Cookie", "X-CSRFToken", "Referer", "Origin", "User-Agent", "X-Forwarded-For", "X-Forwarded-Proto")
+SWITCHES = ("ENABLE_EMAIL_PASSWORD", "ENABLE_MAGIC_LINK_LOGIN", "EMAIL_HOST")   # God mode → Authentication, Email
 
 
 def account(conn, email):
@@ -82,6 +93,22 @@ def refusal(conn, email, who=None):
             "ask an admin of the workspace to invite this address, then sign up with it.")
 
 
+def codes_only(conn):
+    """The instance takes unique codes and no password: "Password based login" off, "Unique codes" on
+    and an email host, as Plane's own email step reads them (the rows, then the environment)."""
+    s = mail.settings(conn, SWITCHES)
+    return s["ENABLE_EMAIL_PASSWORD"] == "0" and s["ENABLE_MAGIC_LINK_LOGIN"] == "1" and bool(s["EMAIL_HOST"])
+
+
+def by_code(conn, payload):
+    """Plane's answer, saying "MAGIC_CODE" where Plane said "CREDENTIAL" although the instance takes
+    codes only: Plane goes by the account having a password, not by the setting, and then refuses
+    the password."""
+    if payload.get("status") == "CREDENTIAL" and codes_only(conn):
+        return {**payload, "status": "MAGIC_CODE"}
+    return payload
+
+
 def signed_in(ctx, headers):
     """Plane knows the caller's session. Asked only when there is a session cookie."""
     if not plane.session_cookie(ctx.cookie):
@@ -93,12 +120,13 @@ def signed_in(ctx, headers):
 @route("POST", "/signup/email-check", write=True, auth=False)
 def email_check(ctx):
     """Plane's question "does this address have an account?", refused for an address that is in no
-    workspace and was not invited to one."""
+    workspace and was not invited to one; the answer says "code" when the instance takes codes only."""
     headers = {name: ctx.headers.get(name) for name in HANDED_ON if ctx.headers and ctx.headers.get(name)}
     status, payload = plane.forward(ctx.host, "POST", "/auth/email-check/", ctx.body, headers)
     if status != 200 or not isinstance(payload, dict) or payload.get("existing") not in (True, False):
         return status, payload                              # Plane's own refusal (throttled, not an address)
-    if not workspaces.reached(ctx.conn)[0] or signed_in(ctx, headers):
+    payload = by_code(ctx.conn, payload)                    # never the password form while codes are the only way in
+    if signed_in(ctx, headers):
         return status, payload
     email = str(ctx.body.get("email") or "").lower().strip()         # as Plane normalises it
     who = account(ctx.conn, email) if payload["existing"] else None
