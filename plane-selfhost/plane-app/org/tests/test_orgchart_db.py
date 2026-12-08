@@ -295,6 +295,99 @@ class OrgChartApi(unittest.TestCase):
         self.assertEqual([h["kind"] for h in detail["history"]], ["join"])
         self.assertNotIn("history", self.ok("Bob", "GET", f"/people/{made['id']}"))
 
+    # ---- a login is linked to the person who carries its email ---------------------------
+    def person(self, name, email, role="Claim Handler", **more):
+        body = {"full_name": name, "email": email, "role_id": self.ids("roles")[role], **more}
+        return self.ok("Priya", "POST", "/people", body)["person"]
+
+    def person_now(self, person_id):
+        return next(p for p in self.structure()["people"] if p["id"] == person_id)
+
+    def links_recorded(self, person_id):
+        return self.conn.execute(
+            "SELECT actor_name, summary FROM custom_audit WHERE workspace_id = %s AND action = 'login_linked' AND entity_id = %s",
+            (self.ws["id"], person_id)).fetchall()
+
+    def test_a_login_that_joins_with_a_person_s_email_is_linked(self):
+        self.user("Nina")                                           # has signed up, is not in the workspace yet
+        nina = self.person("Nina New", "  " + self.email("Nina").upper() + " ")
+        self.assertIsNone(self.person_now(nina["id"])["user_id"])
+        self.assertEqual(self.links_recorded(nina["id"]), [])
+        self.join(self.ws, "Nina")                                  # accepts the invitation
+        me = self.ok("Nina", "GET", "/me")                          # her first page already knows her
+        self.assertFalse(me["parked"])
+        self.assertEqual(me["person"]["id"], nina["id"])
+        self.assertEqual(self.person_now(nina["id"])["user_id"], self.uid("Nina"))
+        self.assertNotIn("Nina", {m["name"] for m in self.structure()["parked_logins"]})
+        recorded = self.links_recorded(nina["id"])                  # once, however often the chart is read
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["actor_name"], "System")
+        self.assertIn(self.email("Nina"), recorded[0]["summary"])
+
+    def test_a_person_added_for_a_login_that_is_already_here_is_linked_too(self):
+        made = self.person("Parked Person", self.email("Parked"))
+        self.assertIsNone(made["user_id"])
+        self.assertEqual(self.person_now(made["id"])["user_id"], self.uid("Parked"))
+        self.assertFalse(self.ok("Parked", "GET", "/me")["parked"])
+
+    def test_a_login_unlinked_by_hand_stays_unlinked_until_the_email_changes(self):
+        bob = self.ids("people")["Bob"]
+        notes = self.ok("Priya", "PATCH", f"/people/{bob}", {"user_id": None})["notes"]
+        self.assertEqual(notes, ["login unlinked (it is not linked again by email)"])
+        now = self.person_now(bob)
+        self.assertIsNone(now["user_id"])
+        self.assertFalse(now["link_by_email"])
+        self.assertTrue(self.ok("Bob", "GET", "/me")["parked"])
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"email": "someone.else@example.invalid"})
+        self.assertTrue(self.person_now(bob)["link_by_email"])
+        self.assertIsNone(self.person_now(bob)["user_id"])
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"email": self.email("Bob")})
+        self.assertEqual(self.person_now(bob)["user_id"], self.uid("Bob"))
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"user_id": None})      # and linking by hand still works
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"user_id": self.uid("Bob")})
+        self.assertEqual(self.person_now(bob)["user_id"], self.uid("Bob"))
+
+    def test_only_a_member_of_this_workspace_is_linked(self):
+        self.user("Nina")
+        other = self.workspace("two", "Admin")
+        self.join(other, "Nina")
+        nina = self.person("Nina New", self.email("Nina"))
+        self.assertIsNone(self.person_now(nina["id"])["user_id"])           # a member of another workspace only
+        self.join(self.ws, "Nina")
+        self.conn.execute("UPDATE workspace_members SET is_active = false WHERE workspace_id = %s AND member_id = %s",
+                          (self.ws["id"], self.uid("Nina")))
+        self.assertIsNone(self.person_now(nina["id"])["user_id"])           # removed from the workspace again
+        self.conn.execute("UPDATE workspace_members SET is_active = true WHERE workspace_id = %s AND member_id = %s",
+                          (self.ws["id"], self.uid("Nina")))
+        self.conn.execute("UPDATE users SET is_active = false WHERE id = %s", (self.uid("Nina"),))
+        self.assertIsNone(self.person_now(nina["id"])["user_id"])           # an account that is deactivated
+        self.conn.execute("UPDATE users SET is_active = true, is_bot = true WHERE id = %s", (self.uid("Nina"),))
+        self.assertIsNone(self.person_now(nina["id"])["user_id"])           # a bot
+        self.conn.execute("UPDATE users SET is_bot = false WHERE id = %s", (self.uid("Nina"),))
+        self.assertEqual(self.person_now(nina["id"])["user_id"], self.uid("Nina"))
+
+    def test_what_is_not_clear_is_left_to_hr(self):
+        today = core.date.fromisoformat(self.structure()["today"])
+        # two people without a login who carry the same address: nothing says which one it is
+        first = self.person("Parked One", self.email("Parked"))
+        second = self.person("Parked Two", self.email("Parked"))
+        self.conn.execute("UPDATE custom_person SET user_id = NULL WHERE id IN (%s, %s)", (first["id"], second["id"]))
+        self.assertIsNone(self.person_now(first["id"])["user_id"])
+        self.assertIsNone(self.person_now(second["id"])["user_id"])
+        self.assertIn("Parked", {m["name"] for m in self.structure()["parked_logins"]})
+        # ... until one of them has left, which leaves one
+        self.conn.execute("UPDATE custom_person SET start_date = %s, end_date = %s WHERE id = %s",
+                          (today - timedelta(days=30), today, first["id"]))
+        self.assertIsNone(self.person_now(first["id"])["user_id"])
+        self.assertEqual(self.person_now(second["id"])["user_id"], self.uid("Parked"))
+        # a login that is linked to somebody is not moved to a second record with its address
+        twin = self.person("Bob Twin", self.email("Bob"))
+        self.assertIsNone(self.person_now(twin["id"])["user_id"])
+        self.assertFalse(self.ok("Bob", "GET", "/me")["parked"])
+        # a person without an email is nobody's match
+        blank = self.person("No Email", None)
+        self.assertIsNone(self.person_now(blank["id"])["user_id"])
+
     def test_move_now_later_and_cancel(self):
         s = self.structure()
         roles, people = self.ids("roles", s), self.ids("people", s)

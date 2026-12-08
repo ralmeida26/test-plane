@@ -586,7 +586,7 @@
     function parkedSection() {
       const list = state.s.parked_logins || [];
       return section('parked', 'Parked logins',
-        el('p', 'muted', 'Logins with no employee record: they can sign in to Plane but are not in the org chart.'),
+        el('p', 'muted', 'Logins with no employee record: they can sign in to Plane but are not in the org chart. A login whose email is on an employee record is linked automatically, so these are the ones no record names.'),
         list.length ? el('ul', 'plain', list.map((m) => el('li', null, el('span', null, m.name), el('span', 'muted', m.email || ''), btn('Claim', () => claimDialog(m)))))
           : el('p', 'muted', 'None: every login is linked to a person.'));
     }
@@ -676,7 +676,9 @@
       const body = el('div', null,
         el('div', 'fields',
           field('Full name', name), field('Email', email), field('Role', role), field('Reports to role', reportsTo),
-          field('Login', login, 'Optional: the Plane login this person signs in with.'),
+          field('Login', login, p && !p.user_id && p.link_by_email === false
+            ? 'The login was unlinked by hand, so it is not linked again by email. Pick it here, or change the email.'
+            : 'Optional. Left at "No login", the login that joins the workspace with this person\'s email is linked automatically.'),
           isNew ? field('Start date', start) : null, effectiveBox,
           isNew ? null : field('End date', end, 'Clear it to bring them back.')),
         review);

@@ -96,8 +96,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS custom_role_name_unique ON custom_role (depart
 CREATE INDEX IF NOT EXISTS custom_role_reports_idx ON custom_role (workspace_id, reports_to_role_id);
 COMMENT ON TABLE custom_role IS 'Custom (not Plane): the role map. Each role reports to one role on a higher level; permission columns override the level.';
 
--- A person is an employee who holds one role. user_id is their Plane login, empty until HR links
--- it. reports_to_role_id is an override and is normally NULL (the role map decides). A person is
+-- A person is an employee who holds one role. user_id is their Plane login, empty until it is
+-- linked: by HR, or by itself when a login with the person's email joins the workspace. reports_to_role_id is an override and is normally NULL (the role map decides). A person is
 -- in the chart from start_date until the day before end_date.
 CREATE TABLE IF NOT EXISTS custom_person (
     id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -113,6 +113,10 @@ CREATE TABLE IF NOT EXISTS custom_person (
     updated_at         timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT custom_person_dates CHECK (end_date IS NULL OR end_date >= start_date)
 );
+-- link_by_email: the login that joins the workspace with this person's email address is linked
+-- to them without HR doing it (orgchart.link_logins). False once HR has unlinked a login by hand,
+-- so that it is not linked straight back; true again when the person's email is changed.
+ALTER TABLE custom_person ADD COLUMN IF NOT EXISTS link_by_email boolean NOT NULL DEFAULT true;
 CREATE UNIQUE INDEX IF NOT EXISTS custom_person_user_unique ON custom_person (workspace_id, user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS custom_person_role_idx ON custom_person (workspace_id, role_id);
 COMMENT ON TABLE custom_person IS 'Custom (not Plane): an employee, the role they hold and (once linked) their Plane login.';
