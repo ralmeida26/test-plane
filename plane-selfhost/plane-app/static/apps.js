@@ -1,5 +1,6 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
-// "Org chart" item in Plane's sidebar. Loaded by the one script tag added to Plane's index.html
+// "Org chart" item in Plane's sidebar, and the disabled role select of an instance admin on Plane's
+// Members settings page. Loaded by the one script tag added to Plane's index.html
 // (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
 // in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
@@ -276,10 +277,67 @@
     if (ours.nextElementSibling !== anchor) container.insertBefore(ours, anchor);
   }
 
+  // ---- the instance admin's role on Plane's Members settings page ---------------------
+  // Nobody else changes the workspace role of an instance admin: org-api refuses the request
+  // (org/members.py). So that no admin is offered a choice that is then refused, the role select of
+  // such a member is always disabled on /<slug>/settings/members/. org-api says who they are
+  // (GET /org/api/members/protected). A member's row is the <tr> that holds the link to their
+  // profile (/<slug>/profile/<user id>); the role select is the element in it with
+  // aria-haspopup="listbox".
+  const MEMBERS_PAGE = /^\/([^/]+)\/settings\/members\/?$/;
+  const ROLE_LOCK = 'data-instance-admin-role';
+  const ROLE_LOCK_TITLE = "The instance admin's role cannot be changed";
+  let lockedFor = null;             // the workspace slug the list below was read for
+  let lockedUsers = [];             // user ids whose role select is disabled
+  let lockedSelects = new Set();    // the selects disabled so far
+  function loadLockedUsers(slug) {
+    lockedFor = slug;
+    fetch('/org/api/members/protected?workspace=' + encodeURIComponent(slug), { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : { members: [] }))
+      .then((d) => {
+        if (lockedFor !== slug) return;
+        lockedUsers = (d.members || []).map((m) => String(m.user_id));
+        lockRoles();
+      })
+      .catch(() => { /* org-api is not reachable: the server still refuses the change */ });
+  }
+  function lockRoles() {
+    const page = MEMBERS_PAGE.exec(location.pathname);
+    if (!page) { lockedFor = null; lockedUsers = []; }
+    else if (lockedFor !== page[1]) { lockedUsers = []; loadLockedUsers(page[1]); }
+    if (!lockedUsers.length && !lockedSelects.size) return;   // nothing to disable, nothing to undo: every other page
+    const keep = new Set();
+    for (const id of lockedUsers) {
+      for (const link of document.querySelectorAll('a[href*="/profile/' + id + '"]')) {
+        const row = link.closest('tr');
+        const select = row && row.querySelector('[aria-haspopup="listbox"]');
+        if (!select) continue;       // their own row, or a viewer who is not an admin: Plane shows plain text
+        keep.add(select);
+        if (select.hasAttribute(ROLE_LOCK)) continue;
+        select.setAttribute(ROLE_LOCK, '');
+        select.setAttribute('inert', '');
+        select.setAttribute('aria-disabled', 'true');
+        select.setAttribute('data-disabled', '');
+        if ('disabled' in select) select.disabled = true;
+        const cell = select.closest('td');
+        if (cell) cell.title = ROLE_LOCK_TITLE;
+      }
+    }
+    for (const select of lockedSelects) {     // no longer an instance admin's select here (the page was left, the row re-rendered)
+      if (keep.has(select)) continue;
+      for (const name of [ROLE_LOCK, 'inert', 'aria-disabled', 'data-disabled']) select.removeAttribute(name);
+      if ('disabled' in select) select.disabled = false;
+      const cell = select.closest('td');
+      if (cell && cell.title === ROLE_LOCK_TITLE) cell.removeAttribute('title');
+    }
+    lockedSelects = keep;
+  }
+
   function inject() {
     document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
     ensureLauncher();
     sync();
+    lockRoles();
   }
   const observer = new MutationObserver(() => inject());
   const start = () => { inject(); observer.observe(document.body, { childList: true, subtree: true }); };

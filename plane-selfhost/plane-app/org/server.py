@@ -30,6 +30,7 @@ import core
 from core import ApiError, Ctx, connect, dumps
 
 import home  # noqa: F401  (registers its routes)
+import members  # noqa: F401  (registers its routes)
 import notify  # noqa: F401  (registers its routes)
 import orgchart  # noqa: F401  (registers its routes)
 import rules
