@@ -1,6 +1,6 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
-// "Org chart" item in Plane's sidebar, and the disabled role select of an instance admin on Plane's
-// Members settings page. Loaded by the one script tag added to Plane's index.html
+// "Org chart" item in Plane's sidebar, and two things on Plane's Members settings page: the disabled
+// role select of an instance admin and the "Resend invite" button of a pending invitation. Loaded by the one script tag added to Plane's index.html
 // (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
 // in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
@@ -333,13 +333,90 @@
     lockedSelects = keep;
   }
 
+  // ---- Plane's Members settings page: "Resend invite" on a pending invitation ---------------
+  // Plane can invite somebody and withdraw an invitation, not send one again. A pending
+  // invitation's row is the one holding an <h4> with the invited address (members are in <tr>s,
+  // invitations are not) and a role select. The button is added at the end of the row's right-hand
+  // group (badge, role, more actions) and shown first in it (order:-1), so React's own children
+  // keep their places. A click asks org-api (POST /org/api/members/invitations/resend), which
+  // withdraws the invitation and sends a new one through Plane. Plane's page would still hold the
+  // old one (its "Copy link" and "Remove" would point at nothing), so the page is reloaded and the
+  // outcome is shown after the reload.
+  const RESEND = 'data-resend-invite';
+  const RESEND_LABEL = 'Resend invite';
+  const RESEND_TITLE = 'Sends the invitation email again, with a new link. The link in the earlier email stops working.';
+  const RESEND_FLASH = 'northwind.resend-invite';
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  let shown = null;                 // the notice on screen; inject() puts it back when React's first render drops it
+  function notice(text, ok) {
+    if (shown) shown.remove();
+    const box = shown = document.createElement('div');
+    const close = () => { if (shown === box) shown = null; box.remove(); };
+    box.setAttribute('role', ok ? 'status' : 'alert');
+    box.setAttribute('data-custom-notice', ok ? 'ok' : 'error');
+    box.textContent = text;
+    box.title = 'Click to dismiss';
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:1000;max-width:420px;padding:12px 14px;border-radius:8px;cursor:pointer;'
+      + 'font:13px/1.45 inherit;color:#fff;background:#1b1f24;box-shadow:0 6px 24px rgba(0,0,0,.28);border-left:4px solid ' + (ok ? '#1baf7a' : '#d03b3b') + ';';
+    box.addEventListener('click', close);
+    document.body.appendChild(box);
+    setTimeout(close, ok ? 8000 : 15000);
+  }
+  function showFlash() {
+    let flash = null;
+    try { flash = JSON.parse(sessionStorage.getItem(RESEND_FLASH)); sessionStorage.removeItem(RESEND_FLASH); } catch (e) { /* no storage: nothing to show */ }
+    if (flash && flash.text) notice(flash.text, !!flash.ok);
+  }
+  function resendInvite(slug, email, btn) {
+    const again = () => { btn.disabled = false; btn.textContent = RESEND_LABEL; btn.style.opacity = ''; };
+    btn.disabled = true; btn.textContent = 'Sending…'; btn.style.opacity = '.6';
+    fetch('/org/api/members/invitations/resend?workspace=' + encodeURIComponent(slug), {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }),
+    })
+      .then((r) => r.json().catch(() => ({})).then((d) => ({ ok: r.ok, status: r.status, d: d || {} })))
+      .then(({ ok, status, d }) => {
+        const text = ok ? (d.message || 'A new invitation was sent to ' + email + '.') : (d.error || 'The invitation to ' + email + ' was not sent again (HTTP ' + status + ').');
+        // Reload whenever the list on this page is no longer what the server has.
+        if (ok || d.error_code === 'INVITATION_WITHDRAWN_NOT_SENT' || d.error_code === 'INVITATION_NOT_FOUND') {
+          try { sessionStorage.setItem(RESEND_FLASH, JSON.stringify({ text, ok })); } catch (e) { /* shown now instead */ notice(text, ok); }
+          location.reload();
+        } else { notice(text, false); again(); }
+      })
+      .catch(() => { notice('The invitation to ' + email + ' was not sent again: the server did not answer.', false); again(); });
+  }
+  function resendButtons() {
+    const page = MEMBERS_PAGE.exec(location.pathname);
+    if (!page) return;
+    for (const h of document.querySelectorAll('h4')) {
+      if (h.closest('tr') || !EMAIL.test(h.textContent.trim())) continue;
+      const left = h.parentElement && h.parentElement.parentElement;
+      const row = left && left.parentElement;
+      const group = row && row.lastElementChild;
+      if (!group || group === left || !group.querySelector('[aria-haspopup="listbox"]') || group.querySelector('[' + RESEND + ']')) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute(RESEND, '');
+      btn.textContent = RESEND_LABEL;
+      btn.title = RESEND_TITLE;
+      btn.style.cssText = 'order:-1;font:inherit;white-space:nowrap;padding:2px 8px;border-radius:4px;cursor:pointer;color:inherit;background:transparent;'
+        + 'border:1px solid color-mix(in srgb, currentColor 30%, transparent);';
+      btn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        resendInvite(page[1], h.textContent.trim(), btn);    // the address the row shows now
+      });
+      group.appendChild(btn);
+    }
+  }
+
   function inject() {
     document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
     ensureLauncher();
     sync();
     lockRoles();
+    resendButtons();
+    if (shown && !shown.isConnected) document.body.appendChild(shown);
   }
   const observer = new MutationObserver(() => inject());
-  const start = () => { inject(); observer.observe(document.body, { childList: true, subtree: true }); };
+  const start = () => { showFlash(); inject(); observer.observe(document.body, { childList: true, subtree: true }); };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();
