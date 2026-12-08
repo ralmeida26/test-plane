@@ -8,7 +8,7 @@ applies a change inside one transaction and writes the audit row.
   GET    /org/api/structure                  levels, departments, roles, people, permission matrix
   GET    /org/api/structure/export           the structure as one JSON document
   POST   /org/api/structure/import           create or update a structure from that document
-  POST   /org/api/levels  PATCH|DELETE /org/api/levels/{id}  POST /org/api/levels/reorder  POST /org/api/levels/paste
+  POST   /org/api/levels  PATCH|DELETE /org/api/levels/{id}  POST /org/api/levels/reorder  POST /org/api/levels/paste  POST /org/api/levels/rename
   POST   /org/api/departments  PATCH|DELETE /org/api/departments/{id}  POST .../{id}/merge  POST .../{id}/split
   POST   /org/api/roles  PATCH|DELETE /org/api/roles/{id}
   POST   /org/api/people  GET|PATCH /org/api/people/{id}  POST /org/api/people/{id}/cancel-pending
@@ -16,19 +16,25 @@ applies a change inside one transaction and writes the audit row.
   GET    /org/api/audit                      the audit trail (chart editors and workspace admins)
 
 Every call takes ?workspace=<slug>. Add ?dry_run=1 to POST/PATCH /people for the review step.
+
+Invite first: a person is added to the chart (or given a new email) only with the address of a
+member of the workspace or of an invitation that is still open (sent, not accepted, within its
+days), and no other person who has not left may carry it. /structure tells editors who is waiting.
 """
 
+import re
 import uuid
+from datetime import timezone
 
 import audit
 import settings
 import avail
 from core import (ApiError, as_bool, as_date, as_text, as_uuid, member_rows, person_name, route)
+from invitations import EXPIRES_AT, VALID_DAYS
 from rolemap import (ASSIGN_SCOPES, PERMISSIONS, SCOPES, VISIBILITY_SCOPES, RuleError, Structure, parse_ladder)
 
 LEVEL_COLS = ("id, name, rank, can_create_tickets, can_assign, can_reassign, can_edit_chart, can_fix_shifts, "
-              "assign_scope, assign_departments, visibility_scope, salary_min, salary_max")
-PAY_COLS = ("salary_min", "salary_max")           # the pay band of a level: only chart editors see it
+              "assign_scope, assign_departments, visibility_scope")
 ROLE_COLS = ("id, name, department_id, level_id, reports_to_role_id, acting_person_id, can_create_tickets, can_assign, "
              "can_reassign, can_edit_chart, can_fix_shifts, assign_scope, assign_departments, visibility_scope")
 PERSON_COLS = "id, user_id, full_name, email, role_id, reports_to_role_id, start_date, end_date, updated_at, link_by_email"
@@ -222,8 +228,7 @@ def get_structure(ctx):
         "workspace": ctx.ws, "me": ctx.user_id, "me_person_id": me["id"] if me else None, "can_edit": editor,
         "is_admin": ctx.is_admin, "today": ctx.today,
         "terms": settings.terms(ctx.conn, ctx.ws_id),
-        "levels": [{**{k: v for k, v in l.items() if editor or k not in PAY_COLS},
-                    "role_count": sum(1 for r in S.roles.values() if r["level_id"] == l["id"])} for l in S.levels.values()],
+        "levels": [{**l, "role_count": sum(1 for r in S.roles.values() if r["level_id"] == l["id"])} for l in S.levels.values()],
         "departments": [{**d, "parent_id": S.department_parent_id(d["id"]), "path": S.department_path(d["id"]),
                          "member_count": len(S.department_members(d["id"])),
                          "lead_person_id": (S.department_lead(d["id"]) or {}).get("id")} for d in S.departments.values()],
@@ -234,6 +239,9 @@ def get_structure(ctx):
         out["members"] = [{"user_id": m["user_id"], "name": person_name(m), "email": m["email"]} for m in members]
         out["parked_logins"] = [{"user_id": m["user_id"], "name": person_name(m), "email": m["email"]}
                                 for m in members if m["user_id"] not in linked]
+        taken = {(m["email"] or "").lower() for m in members} | set(carrying(S))
+        out["invited"] = [i for i in open_invitations(ctx.conn, ctx.ws_id) if i["email"] not in taken]
+        out["invitation_days"] = VALID_DAYS
         out["pending_changes"] = ctx.conn.execute(
             """SELECT h.id, h.person_id, p.full_name, h.role_id, h.role_name, h.department_name, h.effective_date, h.created_at
                  FROM custom_person_history h JOIN custom_person p ON p.id = h.person_id
@@ -342,24 +350,6 @@ def update_row(conn, table, row_id, fields):
 
 # --------------------------------------------------------------------------- levels
 
-def pay_fields(body, current=None):
-    """The salary limits of a level present in a request body: a number, or None for "no limit"."""
-    out = {}
-    for key in PAY_COLS:
-        if key in body:
-            value = body[key]
-            if value is not None:
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or value >= 10 ** 12:
-                    raise ApiError(400, f"{key} must be a number of 0 or more, or empty")
-                value = round(float(value), 2)
-            out[key] = value
-    low = out.get("salary_min", float(current["salary_min"]) if current and current.get("salary_min") is not None else None)
-    high = out.get("salary_max", float(current["salary_max"]) if current and current.get("salary_max") is not None else None)
-    if low is not None and high is not None and low > high:
-        raise ApiError(400, "The lowest salary cannot be above the highest salary")
-    return out
-
-
 def name_taken(conn, table, scope_col, scope_id, name, except_id=None):
     return conn.execute(
         f"SELECT 1 FROM {table} WHERE {scope_col} = %s AND lower(name) = lower(%s) AND retired_at IS NULL AND id IS DISTINCT FROM %s",
@@ -392,7 +382,7 @@ def create_level(ctx):
     if position is not None and not isinstance(position, int):
         raise ApiError(400, "position must be a whole number (1 = top)")
     # A new rung may be placed anywhere: existing roles keep their relative order.
-    row = insert_level(ctx, name, position, {**permission_fields(ctx.body, S), **pay_fields(ctx.body)})
+    row = insert_level(ctx, name, position, permission_fields(ctx.body, S))
     audit.record(ctx, "chart", "level_added", "level", row["id"], f"Added level \"{name}\" at position {row['rank']}", after=row)
     return {"level": row}
 
@@ -404,7 +394,7 @@ def update_level(ctx):
     level = S.levels.get(ctx.uuid_param())
     if not level:
         raise ApiError(404, "No such level")
-    fields = {**permission_fields(ctx.body, S), **pay_fields(ctx.body, level)}
+    fields = permission_fields(ctx.body, S)
     if "name" in ctx.body:
         name = as_text(ctx.body["name"], "name", required=True, limit=120)
         if name_taken(ctx.conn, "custom_level", "workspace_id", ctx.ws_id, name, level["id"]):
@@ -463,7 +453,59 @@ def paste_levels(ctx):
             ctx.conn.execute("UPDATE custom_level SET rank = %s WHERE id = %s", (i + 1, level_id))
     if created:
         audit.record(ctx, "chart", "levels_pasted", "level", None, "Added levels: " + " > ".join(created), after={"levels": names})
+    if ctx.body.get("level_term") is not None:          # the name the steps share is what a step is called
+        set_level_term(ctx, ctx.body["level_term"])
     return {"created": created, "levels": [l["name"] for l in sorted(structure_of(ctx).levels.values(), key=lambda l: l["rank"])]}
+
+
+def set_level_term(ctx, value):
+    """Save what the company calls a step of the ladder (the level_term setting) when it changes,
+    with the same audit row the settings page writes."""
+    try:
+        value = settings.clean("level_term", value)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+    before = settings.get(ctx.conn, ctx.ws_id, "level_term")
+    if value != before:
+        settings.put(ctx.conn, ctx.ws_id, "level_term", value)
+        audit.record(ctx, "settings", "settings_changed", "setting", None,
+                     f"Changed settings: {settings.SETTINGS['level_term'][4]} {before} → {value}",
+                     before={"level_term": before}, after={"level_term": value})
+    return value
+
+
+NUMBERED_STEP = re.compile(r"^(.*\S)\s+(\d+)$")       # "Band 8": the name the steps share, and the number
+
+
+@route("POST", "/levels/rename", write=True)
+def rename_levels(ctx):
+    """Rename the numbered steps together: every level "<old> <n>" becomes "<name> <n>", in one
+    transaction, and the new name becomes what a step of the ladder is called. A level without a
+    number keeps its name. A new name that is already taken refuses the whole request."""
+    S = structure_of(ctx)
+    require_editor(ctx, S)
+    name = as_text(ctx.body.get("name"), "name", required=True, limit=30)
+    if re.search(r"[>,→]", name):
+        raise ApiError(400, "Type the name the steps share, without > or a comma")
+    steps = [(l, NUMBERED_STEP.match(l["name"])) for l in sorted(S.levels.values(), key=lambda l: l["rank"])]
+    steps = [(l, m.group(2)) for l, m in steps if m]
+    if not steps:
+        raise ApiError(400, "There are no numbered steps to rename")
+    renamed = []
+    for level, number in steps:
+        new = f"{name} {number}"
+        if new == level["name"]:
+            continue
+        if name_taken(ctx.conn, "custom_level", "workspace_id", ctx.ws_id, new, level["id"]):
+            raise ApiError(409, f"There is already a level called \"{new}\"")
+        ctx.conn.execute("UPDATE custom_level SET name = %s, updated_at = now() WHERE id = %s", (new, level["id"]))
+        renamed.append((level["name"], new))
+    set_level_term(ctx, name)
+    if renamed:
+        audit.record(ctx, "chart", "levels_renamed", "level", None,
+                     f"Renamed {len(renamed)} numbered steps of the ladder to \"{name} …\"",
+                     before={"levels": [a for a, _ in renamed]}, after={"levels": [b for _, b in renamed]})
+    return {"renamed": [b for _, b in renamed], "levels": [l["name"] for l in sorted(structure_of(ctx).levels.values(), key=lambda l: l["rank"])]}
 
 
 @route("DELETE", "/levels/{id}", write=True)
@@ -725,6 +767,49 @@ def check_login(ctx, S, user_id, person_id=None):
         raise ApiError(409, f"That login is already linked to {other['full_name']}")
 
 
+def open_invitations(conn, workspace_id):
+    """The workspace's invitations that are still open: sent, not accepted, within their VALID_DAYS
+    (newest first). The address is lower-cased, as Plane's page stores it."""
+    return conn.execute(
+        f"""SELECT lower(i.email) AS email, i.created_at AS sent_at, {EXPIRES_AT} AS expires_at
+              FROM workspace_member_invites i
+             WHERE i.workspace_id = %s AND i.deleted_at IS NULL AND NOT i.accepted AND {EXPIRES_AT} > now()
+             ORDER BY i.created_at DESC, i.id""", (workspace_id,)).fetchall()
+
+
+def carrying(S):
+    """{lower-cased email: person} of the people who have not left (today or earlier)."""
+    return {(p["email"] or "").strip().lower(): p for p in S.people.values()
+            if p.get("email") and (p.get("end_date") is None or p["end_date"] > S.today)}
+
+
+def require_invited(ctx, S, email, person_id=None, members=None):
+    """Invite first: a person joins the chart only with the email of a member of this workspace (an
+    accepted invitation) or of an invitation that is still open, and no other person who has not left
+    may carry that address. Returns the address as given, trimmed."""
+    email = (email or "").strip()
+    if not email:
+        raise ApiError(400, "Choose the person's email: that of a member of the workspace, or one with a pending invitation")
+    low = email.lower()
+    members = member_rows(ctx.conn, ctx.ws_id) if members is None else members
+    if not any((m["email"] or "").lower() == low for m in members) \
+            and low not in {i["email"] for i in open_invitations(ctx.conn, ctx.ws_id)}:
+        late = ctx.conn.execute(
+            f"""SELECT {EXPIRES_AT} AS expires_at FROM workspace_member_invites i
+                 WHERE i.workspace_id = %s AND lower(i.email) = %s AND i.deleted_at IS NULL AND NOT i.accepted
+                 ORDER BY i.created_at DESC LIMIT 1""", (ctx.ws_id, low)).fetchone()
+        if late:
+            day = late["expires_at"].astimezone(timezone.utc)
+            raise ApiError(400, f"The invitation to {email} expired on {day.day} {day:%B %Y}: a workspace admin must "
+                                f"send it again (invitations are valid for {VALID_DAYS} days) before they can be added")
+        raise ApiError(400, f"Invite {email} to the workspace first: only someone whose invitation is pending "
+                            "or accepted can be added to the chart")
+    other = carrying(S).get(low)
+    if other and other["id"] != person_id:
+        raise ApiError(409, f"{other['full_name']} already carries {email}")
+    return email
+
+
 def add_history(ctx, person_id, kind, role_id, reports_to, S, effective, applied=True):
     role = S.roles.get(role_id)
     dept = S.departments.get(role["department_id"]) if role else None
@@ -750,7 +835,9 @@ def create_person(ctx):
     user_id = as_uuid(b.get("user_id"), "user_id")
     check_login(ctx, S, user_id)
     start = as_date(b.get("start_date"), "start_date") or ctx.today
-    email = as_text(b.get("email"), "email", limit=254)
+    members = member_rows(ctx.conn, ctx.ws_id)
+    email = as_text(b.get("email"), "email", limit=254) or next((m["email"] for m in members if m["user_id"] == user_id), None)
+    email = require_invited(ctx, S, email, members=members)
     if ctx.query.get("dry_run") == "1":
         return {"preview": preview}
     row = ctx.conn.execute(
@@ -777,7 +864,9 @@ def update_person(ctx):
     if "full_name" in b:
         fields["full_name"] = as_text(b["full_name"], "full_name", required=True, limit=200)
     if "email" in b:
-        fields["email"] = as_text(b["email"], "email", limit=254)
+        given = as_text(b["email"], "email", required=True, limit=254)
+        same = given.lower() == (p["email"] or "").strip().lower()
+        fields["email"] = given if same else require_invited(ctx, S, given, p["id"])
     if "user_id" in b:
         fields["user_id"] = as_uuid(b["user_id"], "user_id")
         check_login(ctx, S, fields["user_id"], p["id"])
@@ -872,7 +961,7 @@ def cancel_pending(ctx):
 
 # --------------------------------------------------------------------------- export / import
 
-def export_structure(S, with_people=False, terms=None, with_pay=False):
+def export_structure(S, with_people=False, terms=None):
     def ref(role_id):
         role = S.roles.get(role_id)
         return {"department": S.departments[role["department_id"]]["name"], "role": role["name"]} if role else None
@@ -883,14 +972,10 @@ def export_structure(S, with_people=False, terms=None, with_pay=False):
             out["assign_departments"] = [S.departments[d]["name"] for d in row["assign_departments"] if d in S.departments]
         return out
 
-    def pay(level):
-        return {k: float(level[k]) for k in PAY_COLS if with_pay and level.get(k) is not None}
-
     doc = {
         "version": 1,
         **({"level_term": terms["level"]} if terms else {}),
-        **({"salary_currency": terms["salary_currency"], "salary_period": terms["salary_period"]} if terms and with_pay else {}),
-        "levels": [{"name": l["name"], **pay(l), **({"permissions": perms(l)} if perms(l) else {})}
+        "levels": [{"name": l["name"], **({"permissions": perms(l)} if perms(l) else {})}
                    for l in sorted(S.levels.values(), key=lambda l: l["rank"])],
         "departments": [{"name": d["name"], "lead_role": S.roles[d["lead_role_id"]]["name"] if d["lead_role_id"] in S.roles else None}
                         for d in S.departments.values()],
@@ -909,8 +994,7 @@ def export_structure(S, with_people=False, terms=None, with_pay=False):
 def get_export(ctx):
     S = structure_of(ctx)
     editor = can_edit_chart(ctx, S)
-    return export_structure(S, with_people=ctx.query.get("people") == "1" and editor,
-                            terms=settings.terms(ctx.conn, ctx.ws_id), with_pay=editor)
+    return export_structure(S, with_people=ctx.query.get("people") == "1" and editor, terms=settings.terms(ctx.conn, ctx.ws_id))
 
 
 def import_permissions(spec, dept_ids):
@@ -950,15 +1034,9 @@ def post_import(ctx):
         raise ApiError(400, "The document needs a \"levels\" list (top first), and may have departments, roles and people")
     counts = {"levels": 0, "departments": 0, "roles": 0, "people": 0}
     conn = ctx.conn
-    # the company's own words and units, when the document carries them
-    for doc_key, key in (("level_term", "level_term"), ("salary_currency", "salary_currency"), ("salary_period", "salary_period")):
-        if doc.get(doc_key) is not None:
-            try:
-                value = settings.clean(key, doc[doc_key])
-            except ValueError as exc:
-                raise ApiError(400, str(exc))
-            if value != settings.get(conn, ctx.ws_id, key):
-                settings.put(conn, ctx.ws_id, key, value)
+    # the company's own word for a step of the ladder, when the document carries it
+    if doc.get("level_term") is not None:
+        set_level_term(ctx, doc["level_term"])
 
     # departments first, so that level permissions can name them
     dept_ids = {d["name"].lower(): d["id"] for d in S.departments.values()}
@@ -977,7 +1055,7 @@ def post_import(ctx):
         name = as_text(spec.get("name"), "level name", required=True, limit=120)
         names.append(name)
         known = next((l for l in S.levels.values() if l["name"].lower() == name.lower()), None)
-        perms = {**import_permissions(spec.get("permissions"), dept_ids), **pay_fields(spec, known)}
+        perms = import_permissions(spec.get("permissions"), dept_ids)
         if name.lower() not in level_ids:
             level_ids[name.lower()] = insert_level(ctx, name, None, perms)["id"]
             counts["levels"] += 1
@@ -1061,6 +1139,7 @@ def post_import(ctx):
             if role_id is None:
                 raise ApiError(400, f"{name} has no role")
             user_id = as_uuid(spec.get("user_id"), "user_id") or login_by_email.get((email or "").lower())
+            email = email or next((m["email"] for m in members if m["user_id"] == user_id), None)
             existing = next((p for p in S2.people.values() if (user_id and p["user_id"] == user_id)
                              or (email and (p["email"] or "").lower() == email.lower())
                              or (not email and not user_id and p["full_name"].lower() == name.lower())), None)
@@ -1068,7 +1147,9 @@ def post_import(ctx):
                 user_id = None
             start = as_date(spec.get("start_date"), "start_date") or ctx.today
             if existing:
-                fields = {"full_name": name, "email": email or existing["email"], "end_date": None}
+                fields = {"full_name": name, "end_date": None}
+                if email and email.lower() != (existing["email"] or "").strip().lower():
+                    fields["email"] = require_invited(ctx, S2, email, existing["id"], members)
                 if user_id and not existing["user_id"]:
                     fields["user_id"] = user_id
                 if existing["role_id"] != role_id:
@@ -1076,6 +1157,7 @@ def post_import(ctx):
                     add_history(ctx, existing["id"], "move", role_id, None, S2, ctx.today)
                 update_row(conn, "custom_person", existing["id"], fields)
             else:
+                email = require_invited(ctx, S2, email, members=members)
                 pid = conn.execute(
                     """INSERT INTO custom_person (workspace_id, user_id, full_name, email, role_id, start_date)
                        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""", (ctx.ws_id, user_id, name, email, role_id, start)).fetchone()["id"]

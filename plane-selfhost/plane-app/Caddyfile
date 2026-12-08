@@ -285,6 +285,19 @@
 		reverse_proxy org-api:8080
 	}
 
+	# Invite first for the first account too (org/setup.py): God mode's instance setup form goes to
+	# org-api, which sends an invitation to the address typed and hands the form on to Plane only once
+	# the link in it was opened. No handle_errors fallback on purpose: without org-api the instance is
+	# not set up (the rule holds), and org-api is up before anyone can type.
+	@godsetup {
+		method POST
+		path /api/instances/admins/sign-up /api/instances/admins/sign-up/
+	}
+	handle @godsetup {
+		rewrite * /org/api/setup/sign-up
+		reverse_proxy org-api:8080
+	}
+
 	# Sign-up and sign-in by invitation (org/signup.py): the email step
 	# of Plane's sign-in and sign-up pages goes to org-api first, which passes Plane's answer on and
 	# refuses a new address nobody invited. Everybody who signs in passes this step, so if org-api

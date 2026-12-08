@@ -51,6 +51,20 @@ x-live-env: &live-env
   API_BASE_URL: ${API_BASE_URL:-http://api:8000}
   LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
 
+# Custom: the SMTP settings of plane.env. Plane loads them into the instance on its first start
+# (configure_instance) and falls back to them when God mode → Email leaves one empty; org-api does
+# the same (org/mail.py). The first account is created only after the invitation that org-api emails
+# to it was opened (org/setup.py), so a fresh install needs them before anyone can get in.
+x-smtp-env: &smtp-env
+  ENABLE_SMTP: ${ENABLE_SMTP:-0}
+  EMAIL_HOST: ${EMAIL_HOST:-}
+  EMAIL_PORT: ${EMAIL_PORT:-587}
+  EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+  EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+  EMAIL_USE_TLS: ${EMAIL_USE_TLS:-1}
+  EMAIL_USE_SSL: ${EMAIL_USE_SSL:-0}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+
 x-app-env: &app-env
   WEB_URL: ${WEB_URL:-http://localhost}
   DEBUG: ${DEBUG:-0}
@@ -67,6 +81,10 @@ x-app-env: &app-env
   LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
   WEBHOOK_ALLOWED_IPS: ${WEBHOOK_ALLOWED_IPS:-}
   WEBHOOK_ALLOWED_HOSTS: ${WEBHOOK_ALLOWED_HOSTS:-}
+  # Unique codes only (custom): Plane loads these two into the instance at its first start; no password in the web app.
+  ENABLE_EMAIL_PASSWORD: ${ENABLE_EMAIL_PASSWORD:-0}
+  ENABLE_MAGIC_LINK_LOGIN: ${ENABLE_MAGIC_LINK_LOGIN:-1}
+  <<: *smtp-env
 
 services:
   web:
@@ -271,11 +289,13 @@ services:
     image: makeplane/plane-backend:${APP_RELEASE:-v1.5.0}
     command: python -u /app/server.py
     environment:
-      <<: *db-env
+      <<: [*db-env, *smtp-env]
       PLANE_API_URL: http://api:8000
       PORT: "8080"
       # How many workspaces this installation may hold (org/workspaces.py). 0 = no limit.
       MAX_WORKSPACES: ${MAX_WORKSPACES:-1}
+      # Plane's own key, to read the SMTP password it stores encrypted (org/mail.py).
+      SECRET_KEY: ${SECRET_KEY}
     deploy:
       replicas: 1
       restart_policy:

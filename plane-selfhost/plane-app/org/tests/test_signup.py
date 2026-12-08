@@ -1,8 +1,11 @@
 """Tests for signup.py: an address gets past the email step only when it is in a workspace or has an
 invitation that can still be accepted. Run against the real database inside a transaction that
 is rolled back (the fixture is test_invitations.InvitationCase). Plane itself is not called:
-plane.forward is replaced, and what would have been handed on to Plane is looked at instead."""
+plane.forward is replaced, and what would have been handed on to Plane is looked at instead. God
+mode's authentication switches (instance_configurations rows) are set per case, inside the same
+transaction: passwords on unless a case says otherwise, so that Plane's answer comes back as it is."""
 
+import os
 from unittest import mock
 
 import core
@@ -14,6 +17,9 @@ from test_members import MEMBER
 
 NEW = (200, {"existing": False, "status": "CREDENTIAL"})
 ACCOUNT = (200, {"existing": True, "status": "CREDENTIAL"})
+NEW_BY_CODE = (200, {"existing": False, "status": "MAGIC_CODE"})      # Plane's own answer for a new address when codes are on
+CODE = (200, {"existing": True, "status": "MAGIC_CODE"})
+SMTP = {"EMAIL_HOST": "smtp.test"}
 
 
 class SignUpByInvitation(InvitationCase):
@@ -21,6 +27,15 @@ class SignUpByInvitation(InvitationCase):
         super().setUp()
         self.here = workspaces.existing(self.conn)
         self.address = f"new.{self.tag}@example.invalid"
+        self.configure(ENABLE_EMAIL_PASSWORD="1", ENABLE_MAGIC_LINK_LOGIN="1", **SMTP)
+
+    def configure(self, **switches):
+        """God mode's switches (instance_configurations rows), for this transaction."""
+        for key, value in switches.items():
+            self.conn.execute(
+                """INSERT INTO instance_configurations (id, created_at, updated_at, key, value, category, is_encrypted)
+                   VALUES (gen_random_uuid(), now(), now(), %s, %s, 'AUTHENTICATION', false)
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (key, value))
 
     def check(self, email, plane_says=NEW, limit=None, cookie=None, me=401, headers=None):
         """The email step, called the way server.py does. `me` is what Plane answers to "who am I?"."""
@@ -143,6 +158,37 @@ class SignUpByInvitation(InvitationCase):
         self.assert_refused(stale, "INVITATION_REQUIRED")   # a cookie Plane no longer knows is nobody
         self.user("stray")                                  # ... and may ask about an address that is taken
         self.assertEqual(self.sign_in("stray", cookie="session-id=abc123; csrftoken=x", me=200)[0], ACCOUNT)
+
+    def test_with_codes_only_an_account_that_has_a_password_is_sent_to_the_code_not_the_password_form(self):
+        """Plane's email step answers CREDENTIAL for an account that has a password whatever the switches say,
+        and then refuses the password (EMAIL_PASSWORD_AUTHENTICATION_DISABLED): on 2026-12-08 the instance admin,
+        who set one in the setup form, could not sign in to the web app."""
+        self.configure(ENABLE_EMAIL_PASSWORD="0", ENABLE_MAGIC_LINK_LOGIN="1", **SMTP)
+        for name in ("member", "admin", "root"):
+            result, forward = self.sign_in(name)
+            self.assertEqual(result, CODE, name)
+            self.assertEqual(forward.call_count, 1)             # Plane is asked once; the answer is corrected here
+        self.user("operator")
+        self.instance_admin("operator")
+        self.assertEqual(self.sign_in("operator")[0], CODE)
+        self.assertEqual(self.sign_in("member", cookie="session-id=abc123; csrftoken=x", me=200)[0], CODE)   # signed in or not
+        self.invite(self.address, MEMBER)
+        self.assertEqual(self.check(self.address, plane_says=NEW_BY_CODE)[0], NEW_BY_CODE)    # a new address: Plane says code itself
+        self.user("stray")                                  # the rule itself is unchanged
+        self.assert_refused(self.sign_in("stray")[0], "NOT_A_MEMBER")
+        self.assertEqual(self.check("x", plane_says=(429, {"error_code": 5900}))[0], (429, {"error_code": 5900}))
+
+    def test_with_passwords_on_or_codes_off_plane_s_answer_is_passed_on_as_it_is(self):
+        """Plane's own choice stands unless codes are the only way in: passwords on, codes off, or no mail host
+        (with nothing in the environment either, which mail.settings would fall back to)."""
+        self.invite(self.address, MEMBER)
+        for switches in ({"ENABLE_EMAIL_PASSWORD": "1", "ENABLE_MAGIC_LINK_LOGIN": "1", **SMTP},
+                         {"ENABLE_EMAIL_PASSWORD": "0", "ENABLE_MAGIC_LINK_LOGIN": "0", **SMTP},
+                         {"ENABLE_EMAIL_PASSWORD": "0", "ENABLE_MAGIC_LINK_LOGIN": "1", "EMAIL_HOST": ""}):
+            self.configure(**switches)
+            with mock.patch.dict(os.environ, {"EMAIL_HOST": ""}):
+                self.assertEqual(self.sign_in("member")[0], ACCOUNT, switches)
+                self.assertEqual(self.check(self.address, plane_says=NEW_BY_CODE)[0], NEW_BY_CODE, switches)
 
     def test_what_plane_needs_to_know_the_caller_is_handed_on(self):
         sent = {"X-CSRFToken": "x", "X-Forwarded-For": "203.0.113.9", "Origin": "http://plane.test", "Accept-Language": "en"}

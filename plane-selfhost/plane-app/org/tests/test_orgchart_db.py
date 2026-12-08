@@ -108,6 +108,14 @@ class OrgChartApi(unittest.TestCase):
         self.join(ws, owner, role=20)
         return ws
 
+    def invite(self, ws, email, role=15, days_ago=0):
+        """An open invitation to the workspace, as Plane's members page leaves it (lower-cased)."""
+        self.conn.execute(
+            """INSERT INTO workspace_member_invites (id, email, accepted, token, role, workspace_id, created_at, updated_at)
+               VALUES (%s, lower(%s), false, %s, %s, %s, now() - make_interval(days => %s), now())""",
+            (uuid.uuid4(), email, uuid.uuid4().hex, role, ws["id"], days_ago))
+        return email
+
     def join(self, ws, name, role=15):
         self.conn.execute(
             """INSERT INTO workspace_members (id, role, member_id, workspace_id, view_props, default_props, issue_props, is_active,
@@ -280,6 +288,7 @@ class OrgChartApi(unittest.TestCase):
         s = self.structure()
         roles = self.ids("roles", s)
         body = {"full_name": "Hana New", "email": "hana@example.invalid", "role_id": roles["Motor Surveyor"]}
+        self.invite(self.ws, "hana@example.invalid")
         preview = self.ok("Priya", "POST", "/people?dry_run=1", body)["preview"]
         self.assertEqual(preview["role"]["name"], "Motor Surveyor")
         self.assertEqual(preview["department"]["path"], ["Executive office", "Claims", "Surveying"])
@@ -295,10 +304,65 @@ class OrgChartApi(unittest.TestCase):
         self.assertEqual([h["kind"] for h in detail["history"]], ["join"])
         self.assertNotIn("history", self.ok("Bob", "GET", f"/people/{made['id']}"))
 
+    # ---- invite first: only an invited or member email joins the chart -------------------
+    def test_a_person_is_added_only_after_an_invitation(self):
+        role = self.ids("roles")["Claim Handler"]
+        add = lambda email, **more: self.call("Priya", "POST", "/people", {"full_name": "Someone New", "email": email, "role_id": role, **more})
+        status, data = add("stranger@example.invalid")
+        self.assertEqual(status, 400)
+        self.assertIn("Invite stranger@example.invalid to the workspace first", data["error"])
+        status, data = add(None)
+        self.assertEqual(status, 400)
+        self.assertIn("Choose the person's email", data["error"])
+        self.invite(self.ws, "late@example.invalid", days_ago=8)                  # expired: 7 days
+        status, data = add("late@example.invalid")
+        self.assertEqual(status, 400)
+        self.assertIn("The invitation to late@example.invalid expired on", data["error"])
+        self.invite(self.ws, "Fresh@example.invalid")
+        self.assertEqual(self.call("Priya", "POST", "/people?dry_run=1", {"full_name": "Someone New", "email": "FRESH@example.invalid", "role_id": role})[0], 200)
+        made = self.ok("Priya", "POST", "/people", {"full_name": "Someone New", "email": "FRESH@example.invalid", "role_id": role})["person"]
+        self.assertEqual(made["email"], "FRESH@example.invalid")                    # as given; matched without case
+        status, data = add("fresh@example.invalid")
+        self.assertEqual(status, 409)                                               # one record per address, among people who are here
+        self.assertIn("Someone New already carries fresh@example.invalid", data["error"])
+        # a member's address (an accepted invitation) is the other way in; a login without an email is filled in
+        self.assertEqual(self.ok("Priya", "POST", "/people", {"full_name": "Parked", "role_id": role, "user_id": self.uid("Parked")})["person"]["email"],
+                         self.email("Parked"))
+        # the email of an existing person changes only to an invited or member address
+        bob = self.ids("people")["Bob"]
+        self.refused(400, "Priya", "PATCH", f"/people/{bob}", {"email": "stranger@example.invalid"})
+        self.refused(400, "Priya", "PATCH", f"/people/{bob}", {"email": None})
+        self.ok("Priya", "PATCH", f"/people/{bob}", {"email": self.email("Bob").upper()})       # the same address is not re-checked
+        self.refused(409, "Priya", "PATCH", f"/people/{bob}", {"email": "fresh@example.invalid"})
+        # the import follows the same rule
+        doc = {**self.doc, "people": [{"full_name": "Imported Stranger", "email": "nobody@example.invalid", "role": "Claim Handler"}]}
+        self.refused(400, "Admin", "POST", "/structure/import", {"structure": doc})
+        self.invite(self.ws, "nobody@example.invalid")
+        self.assertEqual(self.ok("Admin", "POST", "/structure/import", {"structure": doc})["created"]["people"], 1)
+
+    def test_editors_see_who_is_waiting_to_be_added(self):
+        self.invite(self.ws, "waiting@example.invalid")
+        self.invite(self.ws, "old@example.invalid", days_ago=9)                   # expired
+        self.invite(self.ws, self.email("Parked"))                                # a member already: not listed twice
+        s = self.structure()
+        self.assertEqual([i["email"] for i in s["invited"]], ["waiting@example.invalid"])
+        self.assertEqual(s["invitation_days"], 7)
+        self.assertIn("Parked", {m["name"] for m in s["parked_logins"]})
+        self.person("Waiting Person", "waiting@example.invalid")
+        self.assertEqual(self.structure()["invited"], [])                           # on the chart now
+        self.assertNotIn("invited", self.structure("Bob"))                          # editors only
+
     # ---- a login is linked to the person who carries its email ---------------------------
     def person(self, name, email, role="Claim Handler", **more):
         body = {"full_name": name, "email": email, "role_id": self.ids("roles")[role], **more}
         return self.ok("Priya", "POST", "/people", body)["person"]
+
+    def carrying(self, name, email, **more):
+        """A record with an address nobody was invited by (data from before the invite-first rule)."""
+        placeholder = self.invite(self.ws, f"{uuid.uuid4().hex[:8]}@example.invalid")
+        made = self.person(name, placeholder, **more)
+        self.conn.execute("UPDATE custom_person SET email = %s WHERE id = %s", (email, made["id"]))
+        return made
 
     def person_now(self, person_id):
         return next(p for p in self.structure()["people"] if p["id"] == person_id)
@@ -310,6 +374,7 @@ class OrgChartApi(unittest.TestCase):
 
     def test_a_login_that_joins_with_a_person_s_email_is_linked(self):
         self.user("Nina")                                           # has signed up, is not in the workspace yet
+        self.invite(self.ws, self.email("Nina"))
         nina = self.person("Nina New", "  " + self.email("Nina").upper() + " ")
         self.assertIsNone(self.person_now(nina["id"])["user_id"])
         self.assertEqual(self.links_recorded(nina["id"]), [])
@@ -338,6 +403,7 @@ class OrgChartApi(unittest.TestCase):
         self.assertIsNone(now["user_id"])
         self.assertFalse(now["link_by_email"])
         self.assertTrue(self.ok("Bob", "GET", "/me")["parked"])
+        self.invite(self.ws, "someone.else@example.invalid")
         self.ok("Priya", "PATCH", f"/people/{bob}", {"email": "someone.else@example.invalid"})
         self.assertTrue(self.person_now(bob)["link_by_email"])
         self.assertIsNone(self.person_now(bob)["user_id"])
@@ -351,6 +417,7 @@ class OrgChartApi(unittest.TestCase):
         self.user("Nina")
         other = self.workspace("two", "Admin")
         self.join(other, "Nina")
+        self.invite(self.ws, self.email("Nina"))
         nina = self.person("Nina New", self.email("Nina"))
         self.assertIsNone(self.person_now(nina["id"])["user_id"])           # a member of another workspace only
         self.join(self.ws, "Nina")
@@ -369,8 +436,8 @@ class OrgChartApi(unittest.TestCase):
     def test_what_is_not_clear_is_left_to_hr(self):
         today = core.date.fromisoformat(self.structure()["today"])
         # two people without a login who carry the same address: nothing says which one it is
-        first = self.person("Parked One", self.email("Parked"))
-        second = self.person("Parked Two", self.email("Parked"))
+        first = self.carrying("Parked One", self.email("Parked"))
+        second = self.carrying("Parked Two", self.email("Parked"))
         self.conn.execute("UPDATE custom_person SET user_id = NULL WHERE id IN (%s, %s)", (first["id"], second["id"]))
         self.assertIsNone(self.person_now(first["id"])["user_id"])
         self.assertIsNone(self.person_now(second["id"])["user_id"])
@@ -381,11 +448,11 @@ class OrgChartApi(unittest.TestCase):
         self.assertIsNone(self.person_now(first["id"])["user_id"])
         self.assertEqual(self.person_now(second["id"])["user_id"], self.uid("Parked"))
         # a login that is linked to somebody is not moved to a second record with its address
-        twin = self.person("Bob Twin", self.email("Bob"))
+        twin = self.carrying("Bob Twin", self.email("Bob"))
         self.assertIsNone(self.person_now(twin["id"])["user_id"])
         self.assertFalse(self.ok("Bob", "GET", "/me")["parked"])
         # a person without an email is nobody's match
-        blank = self.person("No Email", None)
+        blank = self.carrying("No Email", None)
         self.assertIsNone(self.person_now(blank["id"])["user_id"])
 
     def test_move_now_later_and_cancel(self):
@@ -494,6 +561,10 @@ class OrgChartApi(unittest.TestCase):
         exported = self.ok("Priya", "GET", "/structure/export?people=1")
         self.assertEqual(len(exported["people"]), 7)
         self.assertNotIn("people", self.ok("Bob", "GET", "/structure/export?people=1"))
+        # invite first holds for a file too: nobody of workspace one was invited to workspace two yet
+        self.assertIn("to the workspace first", self.refused(400, "Admin", "POST", "/structure/import", {"structure": exported}, ws=other))
+        for person in exported["people"]:
+            self.invite(other, person["email"])
         result = self.ok("Admin", "POST", "/structure/import", {"structure": exported}, ws=other)
         self.assertEqual(result["created"], {"levels": 4, "departments": 5, "roles": 7, "people": 7})
         again = self.ok("Admin", "GET", "/structure/export", ws=other)
@@ -502,49 +573,66 @@ class OrgChartApi(unittest.TestCase):
         self.assertEqual(again["levels"], plain["levels"])
         self.assertEqual(sorted(again["departments"], key=key), sorted(plain["departments"], key=key))
         self.assertEqual(sorted(again["roles"], key=key), sorted(plain["roles"], key=key))
-        # nobody of workspace one is a member of workspace two, so its people are placed without a login
+        # nobody of workspace one is a member of workspace two yet, so its people are placed without a login
         people = self.ok("Admin", "GET", "/structure", ws=other)["people"]
         self.assertEqual({p["user_id"] for p in people}, {None})
 
-    def test_bands_have_their_own_name_and_a_salary_limit(self):
+    def test_bands_have_their_own_name(self):
         # the company calls a step of its ladder a "Band"; the pages get that word
         self.assertEqual(self.ok("Bob", "GET", "/me")["terms"]["level"], "Level")
         self.refused(403, "Bob", "PATCH", "/settings", {"level_term": "Band"})
-        self.ok("Priya", "PATCH", "/settings", {"level_term": "Band", "salary_currency": "USD", "salary_period": "month"})
+        self.ok("Priya", "PATCH", "/settings", {"level_term": "Band"})
         terms = self.ok("Bob", "GET", "/me")["terms"]
-        self.assertEqual((terms["level"], terms["levels"], terms["salary_currency"], terms["salary_period"]), ("Band", "Bands", "USD", "month"))
-        self.refused(400, "Priya", "PATCH", "/settings", {"salary_period": "week"})
+        self.assertEqual(terms, {"level": "Band", "levels": "Bands"})
         self.refused(400, "Priya", "PATCH", "/settings", {"level_term": ""})
-        # a salary limit per band: HR sets it, a low end above the high end is refused
+        # a level has no salary limit any more: the old settings and columns are unknown
+        self.refused(400, "Priya", "PATCH", "/settings", {"salary_currency": "USD"})
         officer = self.ids("levels")["Officer"]
-        self.refused(403, "Bob", "PATCH", f"/levels/{officer}", {"salary_max": 1})
-        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_min": 5000, "salary_max": 4000})
-        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_max": -1})
-        row = self.ok("Priya", "PATCH", f"/levels/{officer}", {"salary_min": 2500, "salary_max": 4200.5})["level"]
-        self.assertEqual((row["salary_min"], row["salary_max"]), (2500.0, 4200.5))
-        self.refused(400, "Priya", "PATCH", f"/levels/{officer}", {"salary_min": 4300})       # checked against the stored high end
-        made = self.ok("Priya", "POST", "/levels", {"name": "Trainee", "salary_max": 2400})["level"]
-        self.assertEqual((made["salary_min"], made["salary_max"]), (None, 2400.0))
-        # HR sees the limits; everyone else gets the ladder without them
-        mine = {l["name"]: l for l in self.structure("Priya")["levels"]}
-        self.assertEqual(mine["Officer"]["salary_max"], 4200.5)
+        row = self.ok("Priya", "PATCH", f"/levels/{officer}", {"salary_min": 2500, "salary_max": 4200.5})["level"]      # ignored
+        self.assertNotIn("salary_min", row)
         self.assertEqual(self.structure("Priya")["terms"]["level"], "Band")
-        for level in self.structure("Bob")["levels"]:
-            self.assertNotIn("salary_min", level)
-            self.assertNotIn("salary_max", level)
-        self.assertNotIn("salary_max", json.dumps(self.ok("Bob", "GET", "/structure/export")))
-        # an empty value clears a limit
-        row = self.ok("Priya", "PATCH", f"/levels/{officer}", {"salary_min": None})["level"]
-        self.assertEqual((row["salary_min"], row["salary_max"]), (None, 4200.5))
-        # the word, the currency and the limits travel with the exported structure
+        self.assertNotIn("salary", json.dumps(self.structure("Priya")["levels"]))
+        made = self.ok("Priya", "POST", "/levels", {"name": "Trainee"})["level"]
+        self.assertEqual(made["name"], "Trainee")
+        # the word travels with the exported structure; salary fields in an older document are ignored
         exported = self.ok("Priya", "GET", "/structure/export")
-        self.assertEqual((exported["level_term"], exported["salary_currency"], exported["salary_period"]), ("Band", "USD", "month"))
-        self.assertEqual({l["name"]: l.get("salary_max") for l in exported["levels"]}["Officer"], 4200.5)
+        self.assertEqual(exported["level_term"], "Band")
+        self.assertNotIn("salary", json.dumps(exported))
         other = self.workspace("bands", "Admin")
-        self.ok("Admin", "POST", "/structure/import", {"structure": exported}, ws=other)
+        old_doc = {**exported, "salary_currency": "USD", "salary_period": "month",
+                   "levels": [{**l, "salary_max": 1000} for l in exported["levels"]]}
+        self.ok("Admin", "POST", "/structure/import", {"structure": old_doc}, ws=other)
         s = self.ok("Admin", "GET", "/structure", ws=other)
         self.assertEqual(s["terms"]["level"], "Band")
-        self.assertEqual({l["name"]: l["salary_max"] for l in s["levels"]}["Trainee"], 2400.0)
+        self.assertEqual([l["name"] for l in s["levels"]], [l["name"] for l in exported["levels"]])
+        self.assertNotIn("salary", json.dumps(s["levels"]))
+
+    def test_numbered_steps_are_renamed_together(self):
+        self.refused(403, "Bob", "POST", "/levels/rename", {"name": "Band"})
+        # the steps are created with the company's word for a step, which the pages then use
+        made = self.ok("Priya", "POST", "/levels/paste", {"line": "Grade 3 > Grade 2 > Grade 1", "level_term": "Grade"})
+        self.assertEqual(made["created"], ["Grade 3", "Grade 2", "Grade 1"])
+        self.assertEqual(self.ok("Bob", "GET", "/me")["terms"], {"level": "Grade", "levels": "Grades"})
+        self.refused(400, "Priya", "POST", "/levels/paste", {"line": "Grade 4", "level_term": ""})
+        # renamed all at once; the levels with names of their own are left alone; the word follows
+        r = self.ok("Priya", "POST", "/levels/rename", {"name": "Band"})
+        self.assertEqual(r["renamed"], ["Band 3", "Band 2", "Band 1"])
+        names = [l["name"] for l in self.structure("Priya")["levels"]]
+        self.assertEqual(names, ["Managing director", "Head", "Team lead", "Officer", "Band 3", "Band 2", "Band 1"])
+        self.assertEqual(self.structure("Bob")["terms"], {"level": "Band", "levels": "Bands"})
+        rows = self.ok("Priya", "GET", "/audit?area=chart&limit=1")["entries"]
+        self.assertEqual(rows[0]["action"], "levels_renamed")
+        # the same name again changes nothing; a taken name refuses the whole rename; so does > in the name
+        self.assertEqual(self.ok("Priya", "POST", "/levels/rename", {"name": "Band"})["renamed"], [])
+        self.ok("Priya", "POST", "/levels", {"name": "Tier 2"})
+        self.refused(409, "Priya", "POST", "/levels/rename", {"name": "Tier"})
+        self.assertEqual([l["name"] for l in self.structure("Priya")["levels"]][-4:], ["Band 3", "Band 2", "Band 1", "Tier 2"])
+        self.refused(400, "Priya", "POST", "/levels/rename", {"name": "A > B"})
+        self.refused(400, "Priya", "POST", "/levels/rename", {"name": ""})
+        # a ladder without numbered steps has nothing to rename this way
+        other = self.workspace("named", "Admin")
+        self.ok("Admin", "POST", "/levels/paste", {"line": "CEO > VP"}, ws=other)
+        self.refused(400, "Admin", "POST", "/levels/rename", {"name": "Band"}, ws=other)
 
     def test_one_band_holds_different_job_titles_per_department(self):
         other = self.workspace("titles", "Admin")

@@ -105,6 +105,28 @@ def forward(host, method, path, body, headers):
     return status, payload
 
 
+class _NoRedirect(urlrequest.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None                        # a redirect is an answer to hand back, not to follow
+
+
+_raw_opener = urlrequest.build_opener(_NoRedirect)
+
+
+def forward_raw(host, method, path, data, headers, timeout=20):
+    """Hand a request on to Plane as it came (a form post, `data` its bytes) and give back
+    (status, headers, body) as Plane answered, a redirect included: setup.py passes God mode's
+    setup form through, and Plane's redirect into God mode with its session cookie comes back."""
+    req = urlrequest.Request(PLANE_API_URL + path, data=data, method=method, headers={**headers, **({"Host": host} if host else {})})
+    try:
+        with _raw_opener.open(req, timeout=timeout) as resp:
+            return resp.status, resp.headers, resp.read()
+    except urlerror.HTTPError as exc:
+        return exc.code, exc.headers, exc.read()
+    except (urlerror.URLError, TimeoutError, OSError) as exc:
+        raise ApiError(502, f"Plane is not reachable: {exc}")
+
+
 # --------------------------------------------------------------------------- as the system bot
 
 _bot_lock = threading.Lock()

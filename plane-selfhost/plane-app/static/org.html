@@ -12,7 +12,13 @@
     .toolbar input[type="search"] { min-width: 17rem; }
     .toolbar input[type="text"] { min-width: 14rem; }
     .section + .section, .scroll-x + .section { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
-    .hint { padding: 0.6rem 0.9rem; border-radius: 10px; background: var(--accent-soft); margin: 0 0 1rem; }
+    /* Structure: its four parts as a row of pills under the main tabs. */
+    .subtabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: -0.25rem 0 1.25rem; }
+    .subtabs button { border-radius: 999px; padding: 0.3rem 0.95rem; font-size: 0.88rem; font-weight: 500; color: var(--ink-2); background: var(--page); }
+    .subtabs button:hover { border-color: var(--accent); }
+    .subtabs button[aria-selected="true"] { background: var(--accent-soft); border-color: transparent; color: var(--ink); font-weight: 600; }
+    .part > .section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+    .part select.lead { width: 13rem; }
     .forest .tree + .tree { margin-top: 2rem; }
     .node .badge { margin: 0.2rem 0.25rem 0 0; }
     .node .who { display: block; margin-top: 0.3rem; font-size: 0.82rem; }
@@ -20,11 +26,8 @@
     .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.25rem; margin: 0.5rem 0 0; }
     .facts dt { color: var(--muted); }
     .facts dd { margin: 0; }
-    .ladder { margin: 0 0 0.75rem; padding-left: 1.6rem; }
-    .ladder li { padding: 0.25rem 0; }
-    .ladder .row, .plain li { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
-    .ladder .name { font-weight: 600; min-width: 11rem; }
     .plain { list-style: none; margin: 0; padding: 0; }
+    .plain li { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
     .plain li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
     td.actions, td.nowrap { white-space: nowrap; }
     td.actions button { margin-right: 0.25rem; }
@@ -37,12 +40,11 @@
     .perm .src { display: block; font-size: 0.75rem; color: var(--muted); font-weight: 400; }
     .perm td button { display: block; margin-top: 0.25rem; }
     .checks label { display: flex; gap: 0.5rem; align-items: center; color: var(--ink); font-size: inherit; margin: 0.3rem 0; }
-    /* The ladder's own settings and the salary limit of each step. */
+    /* The ladder's own settings, and the ladder itself: a compact table, top first. */
     .toolbar input[type="text"].short { min-width: 0; width: 7rem; }
     .toolbar input[type="number"] { width: 5rem; }
-    .ladder .pay { margin-top: 0.2rem; font-size: 0.88rem; color: var(--ink-2); }
-    .ladder .pay input { width: 8rem; padding: 0.2rem 0.45rem; }
-    .ladder .pay .notice { flex-basis: 100%; }
+    .ladder td, .ladder th { padding-top: 0.3rem; padding-bottom: 0.3rem; }
+    .ladder td.num { width: 5rem; }
     /* Roles tab: the two views and the grid of job titles (one row per step, one column per department). */
     .seg { display: inline-flex; }
     .seg button { border-radius: 0; font-weight: 500; font-size: 0.88rem; padding: 0.35rem 0.8rem; }
@@ -54,7 +56,6 @@
     .grid th, .grid td { min-width: 9.5rem; max-width: 15rem; white-space: normal; }
     .grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 7.5rem; max-width: 11rem; background: var(--surface); box-shadow: 1px 0 0 var(--border); }
     .grid th[scope="row"] { color: var(--ink); font-size: 0.9rem; text-transform: none; letter-spacing: 0; }
-    .grid th .pay { display: block; font-size: 0.78rem; font-weight: 400; color: var(--muted); }
     .grid ul { list-style: none; margin: 0; padding: 0; }
     .grid li { padding-bottom: 0.4rem; }
     .grid li button.link { text-align: left; }
@@ -86,16 +87,15 @@
     };
     const PERM_KEYS = [...Object.keys(FLAGS), ...Object.keys(SCOPES)];
     const HISTORY = { join: 'Joined', move: 'Role change', leave: 'Left', return: 'Returned' };
-    const LEVEL_TERMS = ['Level', 'Band', 'Grade', 'Tier'];      // the choices offered for what a step of the ladder is called
     /** The company's own word for a step of the ladder (terms of /structure), ready for a label or sentence
-        start (Level, Levels, A) and for mid-sentence (level, levels, a), with the units of the salary limits. */
-    const T = { Level: 'Level', Levels: 'Levels', level: 'level', levels: 'levels', A: 'A level', a: 'a level', currency: '', period: 'year' };
+        start (Level, Levels, A) and for mid-sentence (level, levels, a). */
+    const T = { Level: 'Level', Levels: 'Levels', level: 'level', levels: 'levels', A: 'A level', a: 'a level' };
 
     const state = {
       s: null,                                   // the last /structure response; index() builds the lookups below from it
       levels: [], levelById: new Map(), deptById: new Map(), roleById: new Map(), personById: new Map(),
       active: [], activeById: new Map(), reportsOf: new Map(),
-      tab: 'chart', focus: null, up: 1, down: 1, ownHash: null,
+      tab: 'chart', part: 'levels', focus: null, up: 1, down: 1, ownHash: null,
       teamDept: null, rolesDept: '', rolesView: 'lines', search: '',
       linkRole: null, linkPerson: null, linkDept: null,   // ids from the address (#role=, #person=, #dept=), used once by drawLinked()
       team: null, profile: null, audit: null,    // last responses, shown while a fresh copy loads
@@ -131,20 +131,7 @@
       const cap = (w) => w.charAt(0).toUpperCase() + w.slice(1);
       const low = (w) => (w.slice(1) === w.slice(1).toLowerCase() ? w.charAt(0).toLowerCase() + w.slice(1) : w);      // Band → band; "JG" stays
       const a = (/^[aeiou]/i.test(one) ? 'an ' : 'a ') + low(one);
-      Object.assign(T, { Level: cap(one), Levels: cap(many), level: low(one), levels: low(many), A: cap(a), a,
-        currency: t.salary_currency || '', period: t.salary_period === 'month' ? 'month' : 'year' });
-    }
-    const money = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
-    const isSet = (v) => v !== null && v !== undefined;
-    /** Only chart editors receive salary_min / salary_max, so this is false for everyone else. */
-    const hasPay = (l) => !!l && (isSet(l.salary_min) || isSet(l.salary_max));
-    /** "USD 60,000 – 85,000 per year", "up to …", "from …" or "No salary limit". */
-    function payText(l) {
-      const unit = T.currency ? T.currency + ' ' : '', per = ' per ' + T.period;
-      if (!hasPay(l)) return 'No salary limit';
-      if (!isSet(l.salary_min)) return `up to ${unit}${money(l.salary_max)}${per}`;
-      if (!isSet(l.salary_max)) return `from ${unit}${money(l.salary_min)}${per}`;
-      return `${unit}${money(l.salary_min)} – ${money(l.salary_max)}${per}`;
+      Object.assign(T, { Level: cap(one), Levels: cap(many), level: low(one), levels: low(many), A: cap(a), a });
     }
 
     /** App.field with the label tied to its control. */
@@ -227,6 +214,7 @@
     // ---- tabs and the URL hash ----------------------------------------------------------------
     /* The address (#…) says what the page shows; other pages (the shared nav's search, the home page) link here with it.
          tab=chart|team|roles|people|structure|profile   the tab (default: My chart, or what role / dept / person below imply)
+         part=levels|org|permissions|logs                Structure: which of its parts (default: levels)
          focus=<person id>&up=<n>&down=<n>               My chart: centred on that person, n levels of managers up and reports down
          view=titles                                     Roles: "Titles by <level>" instead of "Reporting lines"
          dept=<department id>                            Team: that department (the default tab); with tab=roles: the Roles filter
@@ -238,6 +226,7 @@
       const depth = (key) => Math.max(0, parseInt(h.get(key), 10) || 0);
       state.tab = h.get('tab') || (h.get('role') ? 'roles' : h.get('dept') ? 'team' : 'chart');
       if (state.tab === 'roles' || h.get('view')) state.rolesView = h.get('view') === 'titles' ? 'titles' : 'lines';
+      if (h.get('part')) state.part = h.get('part');
       state.linkRole = h.get('role') || null;
       state.linkPerson = h.get('person') || null;
       state.linkDept = h.get('dept') || null;
@@ -256,6 +245,7 @@
       if (state.tab === 'team' && state.teamDept) h.set('dept', state.teamDept);
       if (state.tab === 'roles' && state.rolesDept) h.set('dept', state.rolesDept);
       if (state.tab === 'roles' && state.rolesView === 'titles') h.set('view', 'titles');
+      if (state.tab === 'structure' && state.part !== 'levels') h.set('part', state.part);
       return '#' + h;
     }
     function writeHash() {
@@ -522,7 +512,7 @@
       return el('div', 'scroll-x', el('table', { class: 'grid', 'aria-label': `Job titles by ${T.level} and department` },
         el('thead', null, el('tr', null, el('th', { scope: 'col' }, T.Level), depts.map((d) => el('th', { scope: 'col' }, d.label)))),
         el('tbody', null, state.levels.map((l) => el('tr', null,
-          el('th', { scope: 'row' }, l.name, hasPay(l) ? el('span', 'pay', payText(l)) : null),
+          el('th', { scope: 'row' }, l.name),
           depts.map((d) => cell(l, d)))))));
     }
     function renderRoles(panel) {
@@ -581,7 +571,22 @@
         el('div', 'toolbar', search, el('span', 'spacer'),
           edit ? el('button', { class: 'primary', type: 'button', disabled: !s.roles.length, title: s.roles.length ? null : 'Add roles on the Structure tab first', onclick: () => personDialog(null) }, 'Add a person') : null),
         saidAt('people'), wrap,
-        edit ? parkedSection() : null, edit ? pendingSection() : null);
+        edit ? parkedSection() : null, edit ? invitedSection() : null, edit ? pendingSection() : null);
+    }
+    /** Where to invite people: Plane's own members page of the workspace. */
+    function membersLink() {
+      const ws = state.s.workspace || App.state.workspace || {};
+      return el('a', { href: `/${ws.slug}/settings/members`, target: '_top' }, 'Plane\u2019s workspace settings \u2192 Members');
+    }
+    function invitedSection() {
+      const list = state.s.invited || [], days = state.s.invitation_days || 7;
+      return section('invited', 'Invited, not joined yet',
+        el('p', 'muted', `People invited to the workspace in the last ${days} days who have not signed in yet and are not in the org chart. `,
+          'They can be added now; their login is linked when they join. Invite somebody under ', membersLink(), '.'),
+        list.length ? el('ul', 'plain', list.map((i) => el('li', null, el('span', null, i.email),
+          el('span', 'muted', `invited ${App.fmtDay(i.sent_at)} · valid until ${App.fmtDay(i.expires_at)}`),
+          btn('Add', () => personDialog(null, { email: i.email })))))
+          : el('p', 'muted', 'No open invitations.'));
     }
     function parkedSection() {
       const list = state.s.parked_logins || [];
@@ -623,8 +628,7 @@
     function personDialog(p, preset = {}) {
       const s = state.s, isNew = !p, from = p || preset;
       const name = el('input', { type: 'text', value: from.full_name || '', maxLength: 200 });
-      const email = el('input', { type: 'email', value: from.email || '', maxLength: 254 });
-      const role = el('select'), reportsTo = el('select'), login = el('select');
+      const email = el('select'), role = el('select'), reportsTo = el('select'), login = el('select');
       const start = el('input', { type: 'date', value: s.today });
       const effective = el('input', { type: 'date', value: s.today });
       const end = el('input', { type: 'date', value: (p && p.end_date) || '' });
@@ -654,13 +658,31 @@
       if (p && p.user_id) logins.unshift((s.members || []).find((m) => m.user_id === p.user_id) || { user_id: p.user_id, name: p.display_name, email: null });
       App.options(login, [{ value: '', label: 'No login' }, ...logins.map((m) => ({ value: m.user_id, label: m.email ? `${m.name} (${m.email})` : m.name }))], from.user_id || '');
 
+      // Invite first: the email is one of the people waiting to be added, a member of the workspace with no
+      // employee record (a parked login) or an address that was invited and has not joined yet. org-api
+      // checks the same rule, so nobody is added before they were invited.
+      const parked = (s.parked_logins || []).filter((m) => m.email), invited = s.invited || [], waiting = parked.length + invited.length;
+      put(clear(email),
+        p ? el('option', { value: p.email || '' }, p.email ? `${p.email} (as now)` : 'No email') : el('option', { value: '' }, waiting ? 'Choose who to add\u2026' : 'Nobody is waiting to be added'),
+        parked.length ? el('optgroup', { label: 'Members with no employee record' }, parked.map((m) => el('option', { value: m.email }, `${m.name} (${m.email})`))) : null,
+        invited.length ? el('optgroup', { label: 'Invited, not joined yet' }, invited.map((i) => el('option', { value: i.email }, `${i.email} \u00b7 invited ${App.fmtDay(i.sent_at)}`))) : null);
+      email.value = from.email && [...email.options].some((o) => o.value === from.email) ? from.email : (p && p.email) || '';
+      const pickedLogin = () => parked.find((m) => m.email === email.value) || null;
+      let autoName = isNew && pickedLogin() && !name.value.trim() ? (name.value = pickedLogin().name) : '';
+      email.addEventListener('change', () => {                      // a member's name comes with their login
+        if (!isNew || (name.value.trim() && name.value !== autoName)) return;
+        autoName = name.value = pickedLogin() ? pickedLogin().name : '';
+      });
+      const emailHint = el('span', null, isNew && !waiting ? 'Invite them to the workspace first, under ' : `Members with no employee record, and the people invited in the last ${s.invitation_days || 7} days who have not joined yet. To add somebody else, invite them first under `, membersLink(), '.');
+
       const moving = () => !isNew && (role.value !== hadRole || reportsTo.value !== kept);
       const endChanged = () => !isNew && (end.value || null) !== (p.end_date || null);
       const payload = () => {
         const fullName = name.value.trim(), mail = email.value.trim() || null;
+        if (isNew && !mail) throw new Error(waiting ? 'Choose who to add.' : 'Nobody is waiting to be added: invite them to the workspace first.');
         if (!fullName) throw new Error('Type the full name.');
         if (!role.value && (isNew || moving())) throw new Error('Choose a role.');
-        if (isNew) return { full_name: fullName, email: mail, role_id: role.value, reports_to_role_id: reportsTo.value || null, user_id: login.value || null, start_date: start.value || null };
+        if (isNew) return { full_name: fullName, email: mail, role_id: role.value, reports_to_role_id: reportsTo.value || null, user_id: (pickedLogin() || {}).user_id || null, start_date: start.value || null };
         const b = {};                       // only what changed, so an untouched field is never re-checked
         if (fullName !== p.full_name) b.full_name = fullName;
         if (mail !== (p.email || null)) b.email = mail;
@@ -675,10 +697,10 @@
       const review = el('div');
       const body = el('div', null,
         el('div', 'fields',
-          field('Full name', name), field('Email', email), field('Role', role), field('Reports to role', reportsTo),
-          field('Login', login, p && !p.user_id && p.link_by_email === false
+          field('Email', email, emailHint), field('Full name', name), field('Role', role), field('Reports to role', reportsTo),
+          isNew ? null : field('Login', login, p && !p.user_id && p.link_by_email === false
             ? 'The login was unlinked by hand, so it is not linked again by email. Pick it here, or change the email.'
-            : 'Optional. Left at "No login", the login that joins the workspace with this person\'s email is linked automatically.'),
+            : 'Left at "No login", the login that joins the workspace with this person\'s email is linked automatically.'),
           isNew ? field('Start date', start) : null, effectiveBox,
           isNew ? null : field('End date', end, 'Clear it to bring them back.')),
         review);
@@ -735,112 +757,72 @@
       return shown;
     }
     function levelsSection() {
-      const order = state.levels.map((l) => l.id);
-      const move = (i, by) => (b) => {
-        const next = [...order];
-        [next[i], next[i + by]] = [next[i + by], next[i]];
-        write(b, () => App.org('/levels/reorder', { method: 'POST', body: { order: next } }));
+      // The ladder is set once by the numbered steps and renamed as a whole, so a row is only retired: no reordering, no renaming one by one.
+      const rows = state.levels.map((l) => el('tr', null,
+        el('td', null, l.name), el('td', 'num', l.role_count),
+        el('td', 'actions',
+          btn('Retire', (b) => { if (confirm(`Retire the ${T.level} "${l.name}"?`)) write(b, () => App.org('/levels/' + l.id, { method: 'DELETE' }), { id: 'levels', text: `Retired the ${T.level} "${l.name}".` }); }, 'small danger'))));
+      const ladder = table([T.Level, 'Roles', ''], rows, `No ${T.levels} yet.`);
+      ladder.classList.add('ladder');
+      ladder.querySelector('th:nth-child(2)').classList.add('num');
+
+      // Numbered steps ("Band 8 > Band 7 > … > Band 1") are the one way to create steps here: a pasted line, top
+      // first, whose shared name becomes what a step of the ladder is called (the level_term setting), so the
+      // labels follow it. Once they exist, the only way to add more is to raise the highest number: the name and
+      // which end is the most senior are fixed, and the new steps join the numbered ones at that end. No message
+      // afterwards: the ladder below shows the result.
+      const STEP = /^(.*\S)\s+(\d+)$/;
+      const steps = state.levels.map((l) => ({ l, m: STEP.exec(l.name) })).filter((x) => x.m).map((x) => ({ ...x.l, stem: x.m[1], n: Number(x.m[2]) }));
+      const have = steps.length ? { stem: steps[0].stem, top: Math.max(...steps.map((x) => x.n)), high: steps[0].n >= steps[steps.length - 1].n } : null;
+      const stem = (input) => {
+        const s = input.value.trim().replace(/\s+/g, ' ');
+        if (!s || /[>,→]/.test(s)) throw new Error('Type the name the steps share, without > or a comma.');
+        return s;
       };
-      const list = el('ol', 'ladder', state.levels.map((l, i) => el('li', null, el('div', 'row',
-        el('span', 'name', l.name), el('span', 'muted', plural(l.role_count, 'role')),
-        el('button', { class: 'small', type: 'button', title: 'Move up', 'aria-label': `Move ${l.name} up`, disabled: i === 0, onclick: (e) => move(i, -1)(e.currentTarget) }, '↑'),
-        el('button', { class: 'small', type: 'button', title: 'Move down', 'aria-label': `Move ${l.name} down`, disabled: i === order.length - 1, onclick: (e) => move(i, 1)(e.currentTarget) }, '↓'),
-        btn('Rename', () => nameDialog({ title: `Rename the ${T.level} "${l.name}"`, label: `${T.Level} name`, value: l.name, limit: 120,
-          save: (name) => App.org('/levels/' + l.id, { method: 'PATCH', body: { name } }), said: (name) => ({ id: 'levels', text: `Renamed "${l.name}" to "${name}".` }) })),
-        btn('Retire', (b) => { if (confirm(`Retire the ${T.level} "${l.name}"?`)) write(b, () => App.org('/levels/' + l.id, { method: 'DELETE' }), { id: 'levels', text: `Retired the ${T.level} "${l.name}".` }); }, 'small danger')),
-        payRow(l))));
-
-      // What the company calls a step of the ladder: one of the usual words, or its own.
-      const word = state.s.terms ? String(state.s.terms.level) : 'Level', usual = LEVEL_TERMS.includes(word);
-      const saveTerm = (control, value) => write(control, () => App.org('/settings', { method: 'PATCH', body: { level_term: value } }),
-        () => ({ id: 'levels', text: `A step of the ladder is now called "${state.s.terms.level}".`, focus: 'level-term' }));
-      const term = App.options(el('select', { id: 'level-term' }), [...LEVEL_TERMS.map((v) => ({ value: v, label: v })), { value: '', label: 'Other…' }], usual ? word : '');
-      const own = el('input', { type: 'text', id: 'level-term-own', class: 'short', value: usual ? '' : word, maxLength: 30, placeholder: 'Your word', 'aria-label': 'Your company\'s own word for a step of the ladder' });
-      const saveOwn = btn('Save', (b) => {
-        const v = own.value.trim();
-        if (v) saveTerm(b, v); else own.focus();
-      }, null);
-      const showOwn = () => { for (const node of [own, saveOwn]) node.classList.toggle('hidden', term.value !== ''); };
-      showOwn();
-      term.addEventListener('change', async () => {
-        showOwn();
-        if (term.value === '') { own.focus(); return; }
-        if (term.value !== word && !(await saveTerm(term, term.value))) { term.value = usual ? word : ''; showOwn(); }
-      });
-      own.addEventListener('keydown', onEnter(() => saveOwn.click()));
-
-      // The units of every salary limit of the ladder.
-      const currency = el('input', { type: 'text', id: 'pay-currency', class: 'short', value: T.currency, maxLength: 8, placeholder: 'USD', 'aria-label': 'Salary currency' });
-      const period = App.options(el('select', { id: 'pay-period', 'aria-label': 'Salary limits are per year or per month' }),
-        [{ value: 'year', label: 'per year' }, { value: 'month', label: 'per month' }], T.period);
-      const saveUnits = btn('Save', (b) => write(b, () => App.org('/settings', { method: 'PATCH', body: { salary_currency: currency.value.trim(), salary_period: period.value } }),
-        () => ({ id: 'levels', text: `Salary limits are now shown ${T.currency ? `in ${T.currency} ` : ''}per ${T.period}.`, focus: 'pay-currency' })), null);
-      currency.addEventListener('keydown', onEnter(() => saveUnits.click()));
-
-      const name = el('input', { type: 'text', id: 'new-level', placeholder: `New ${T.level} name`, 'aria-label': `New ${T.level} name`, maxLength: 120 });
-      const add = btn(`Add ${T.a}`, (b) => {
-        const v = name.value.trim();
-        if (v) write(b, () => App.org('/levels', { method: 'POST', body: { name: v } }), { id: 'levels', text: `Added the ${T.level} "${v}" at the bottom of the ladder.`, focus: 'new-level' });
-        else name.focus();
-      }, null);
-      name.addEventListener('keydown', onEnter(() => add.click()));
-
-      const pasted = (r) => ({ id: 'levels', text: `${r.created.length ? 'Added ' + r.created.join(', ') : `No new ${T.levels}`}. The ladder is now ${r.levels.join(' > ')}.` });
-      const line = el('input', { type: 'text', id: 'paste-ladder', placeholder: 'CEO > VP > AVP > Senior manager', maxLength: 4000 });
-      const paste = btn(`Create ${T.levels}`, (b) => {
-        const v = line.value.trim();
-        if (v) write(b, () => App.org('/levels/paste', { method: 'POST', body: { line: v } }), pasted);
-        else line.focus();
-      }, null);
-      line.addEventListener('keydown', onEnter(() => paste.click()));
-
-      // Numbered steps ("Band 8 > Band 7 > … > Band 1") go through the same paste call, top first.
-      const stepName = el('input', { type: 'text', id: 'steps-name', class: 'short', value: T.Level, maxLength: 30, 'aria-label': 'Name of the numbered steps' });
-      const stepCount = el('input', { type: 'number', id: 'steps-count', value: 8, min: 2, max: 30, step: 1, 'aria-label': 'Highest number (2 to 30)' });
-      const senior = App.options(el('select', { id: 'steps-senior', 'aria-label': 'Which end is the most senior' }),
-        [{ value: 'high', label: 'highest number is the most senior' }, { value: 'low', label: '1 is the most senior' }], 'high');
-      const numbered = btn('Create', (b) => write(b, async () => {
-        const stem = stepName.value.trim().replace(/\s+/g, ' '), n = Number(stepCount.value);
-        if (!stem || /[>,→]/.test(stem)) throw new Error('Type the name the steps share, without > or a comma.');
+      const stepName = have ? el('b', null, have.stem)
+        : el('input', { type: 'text', id: 'steps-name', class: 'short', value: T.Level, maxLength: 30, 'aria-label': 'Name of the numbered steps' });
+      const stepCount = el('input', { type: 'number', id: 'steps-count', value: have ? have.top : 8, min: have ? have.top : 2, max: 30, step: 1,
+        'aria-label': have ? `Highest number (${have.top} to 30)` : 'Highest number (2 to 30)' });
+      const senior = have ? el('span', 'secondary', have.high ? 'highest number is the most senior' : '1 is the most senior')
+        : App.options(el('select', { id: 'steps-senior', 'aria-label': 'Which end is the most senior' }),
+          [{ value: 'high', label: 'highest number is the most senior' }, { value: 'low', label: '1 is the most senior' }], 'high');
+      const create = btn(have ? 'Add' : 'Create', (b) => write(b, async () => {
+        const name = have ? have.stem : stem(stepName), n = Number(stepCount.value), from = have ? have.top : 0;
         if (!Number.isInteger(n) || n < 2 || n > 30) throw new Error('Choose a highest number from 2 to 30.');
-        const numbers = Array.from({ length: n }, (_, i) => (senior.value === 'high' ? n - i : i + 1));
-        return App.org('/levels/paste', { method: 'POST', body: { line: numbers.map((k) => `${stem} ${k}`).join(' > ') } });
-      }, (r) => ({ ...pasted(r), focus: 'steps-name' })), null);
-      numbered.setAttribute('aria-label', 'Create numbered steps');
-      for (const input of [stepName, stepCount]) input.addEventListener('keydown', onEnter(() => numbered.click()));
+        if (n <= from) throw new Error(`To add steps, raise the highest number above ${from}.`);
+        const high = have ? have.high : senior.value === 'high';
+        const added = Array.from({ length: n - from }, (_, i) => `${name} ${from + i + 1}`);
+        if (high) added.reverse();                                   // top first
+        let line = added;
+        if (have) {                                                  // the whole ladder, the new steps at the senior or junior end of the numbered ones
+          const names = state.levels.map((l) => l.name), first = names.indexOf(steps[0].name), last = names.indexOf(steps[steps.length - 1].name);
+          line = high ? [...names.slice(0, first), ...added, ...names.slice(first)] : [...names.slice(0, last + 1), ...added, ...names.slice(last + 1)];
+        }
+        return App.org('/levels/paste', { method: 'POST', body: { line: line.join(' > '), level_term: name } });
+      }), null);
+      create.setAttribute('aria-label', have ? 'Add numbered steps' : 'Create numbered steps');
+      const armed = () => { if (have) create.disabled = !(Number(stepCount.value) > have.top); };
+      armed();
+      stepCount.addEventListener('input', armed);
+      for (const input of [stepName, stepCount]) if (input.tagName === 'INPUT') input.addEventListener('keydown', onEnter(() => create.click()));
+
+      // Renaming is for the whole ladder: every "<name> <n>" step takes the new name, in one call.
+      const newName = el('input', { type: 'text', id: 'steps-rename', class: 'short', value: have ? have.stem : T.Level, maxLength: 30, 'aria-label': 'New name of the numbered steps' });
+      const renameAll = btn('Rename all', (b) => write(b, () => App.org('/levels/rename', { method: 'POST', body: { name: stem(newName) } })), null);
+      newName.addEventListener('keydown', onEnter(() => renameAll.click()));
 
       return section('levels', T.Levels,
         el('p', 'muted', `The ladder, top first. A role may only report to a role on a higher ${T.level}.`),
-        el('p', 'hint', `${T.A} is one step of the company's ladder, with its salary limit and default permissions; it is not a job title. Job titles such as Software Developer or Copy Writer are roles: add them under Roles below, each in one department on one ${T.level}, so one ${T.level} can hold different titles in different departments.`),
-        el('div', 'toolbar', el('label', { for: 'level-term' }, 'What does your company call a step of its ladder?'), term, own, saveOwn),
-        state.levels.length ? list : el('p', 'muted', `No ${T.levels} yet.`),
-        el('div', 'toolbar', el('label', { for: 'pay-currency' }, 'Salary limits are in'), currency, period, saveUnits),
-        el('div', 'toolbar', name, add),
-        el('div', 'toolbar', el('label', { for: 'paste-ladder' }, 'Paste a ladder, top first'), line, paste),
-        el('div', 'toolbar', el('label', { for: 'steps-name' }, 'Create numbered steps:'), stepName, stepCount, el('span', 'secondary', 'down to 1,'), senior, numbered));
+        el('div', 'toolbar', el('label', { for: have ? 'steps-count' : 'steps-name' }, have ? 'Numbered steps:' : 'Create numbered steps:'),
+          stepName, stepCount, el('span', 'secondary', 'down to 1,'), senior, create),
+        ladder,
+        have ? el('div', 'toolbar', el('label', { for: 'steps-rename' }, 'Rename the steps:'), newName, renameAll) : null);
     }
-    /** The salary limit of one step: both ends in one PATCH, an empty box clears that end. */
-    function payRow(l) {
-      const box = (id, label, value) => el('input', { type: 'number', id, value: isSet(value) ? value : '', min: 0, step: 'any', inputMode: 'decimal', 'aria-label': label });
-      const low = box('pay-min-' + l.id, `Lowest salary of ${l.name}`, l.salary_min), high = box('pay-max-' + l.id, `Highest salary of ${l.name}`, l.salary_max);
-      const amount = (input) => {
-        const n = Number(input.value);
-        if (input.validity.badInput || !Number.isFinite(n) || n < 0) throw new Error('Type each salary as a number of 0 or more, or leave it empty.');
-        return input.value.trim() === '' ? null : n;
-      };
-      const save = btn('Save', (b) => write(b, async () => App.org('/levels/' + l.id, { method: 'PATCH', body: { salary_min: amount(low), salary_max: amount(high) } }),
-        (r) => ({ id: 'levels', text: hasPay(r.level) ? `Saved the salary limit of "${l.name}": ${payText(r.level)}.` : `Removed the salary limit of "${l.name}".`, focus: 'pay-save-' + l.id })));
-      save.id = 'pay-save-' + l.id;
-      save.setAttribute('aria-label', `Save the salary limit of ${l.name}`);
-      for (const input of [low, high]) input.addEventListener('keydown', onEnter(() => save.click()));
-      return el('div', 'row pay', el('span', null, 'Salary limit: from'), low, el('span', null, 'to'), high, save, el('span', 'muted', payText(l)));
-    }
-
     // ---- Structure: departments ---------------------------------------------------------------
     function departmentsSection() {
       const rows = deptOptions().map(({ value: id }) => {
         const d = state.deptById.get(id), roles = rolesIn(id);
-        const lead = App.options(el('select', { 'aria-label': `Lead role of ${d.name}` }), [{ value: '', label: 'No lead role' }, ...roles.map((r) => ({ value: r.id, label: r.name }))], d.lead_role_id || '');
+        const lead = App.options(el('select', { class: 'lead', 'aria-label': `Lead role of ${d.name}` }), [{ value: '', label: 'No lead role' }, ...roles.map((r) => ({ value: r.id, label: r.name }))], d.lead_role_id || '');
         lead.addEventListener('change', async () => {
           const ok = await write(lead, () => App.org('/departments/' + id, { method: 'PATCH', body: { lead_role_id: lead.value || null } }));
           if (!ok) lead.value = d.lead_role_id || '';
@@ -929,7 +911,7 @@
       const s = state.s;
       const name = el('input', { type: 'text', value: r ? r.name : '', maxLength: 160 });
       const dep = App.options(el('select'), deptOptions(), r ? r.department_id : preset.department_id);
-      const lvl = App.options(el('select'), state.levels.map((l) => ({ value: l.id, label: hasPay(l) ? `${l.name} · ${payText(l)}` : l.name })),
+      const lvl = App.options(el('select'), state.levels.map((l) => ({ value: l.id, label: l.name })),
         r ? r.level_id : preset.level_id || state.levels[state.levels.length - 1].id);
       const above = el('select');
       const fillAbove = (value) => {
@@ -938,11 +920,7 @@
           ...sortRoles(s.roles.filter((x) => rankOf(x) < rank && !(r && x.id === r.id))).map((x) => ({ value: x.id, label: `${roleLabel(x)} · ${levelName(x.level_id)}` }))], value);
       };
       fillAbove(r ? r.reports_to_role_id || '' : '');
-      // The closed select cuts a long option short, so the chosen step's salary limit is repeated under it.
-      const limit = el('span');
-      const showLimit = () => { const l = state.levelById.get(lvl.value); limit.textContent = hasPay(l) ? 'Salary limit: ' + payText(l) : ''; };
-      showLimit();
-      lvl.addEventListener('change', () => { fillAbove(); showLimit(); });
+      lvl.addEventListener('change', () => fillAbove());
 
       const lead = el('input', { type: 'checkbox' });
       const leadsNow = () => !!r && (state.deptById.get(dep.value) || {}).lead_role_id === r.id;
@@ -954,7 +932,7 @@
       const body = el('div', null,
         field('Role (job title)', name, `Departments use different titles on the same ${T.level}: for example Software Developer in Technology and Copy Writer in Marketing.`),
         el('div', 'fields',
-          field('Department', dep), field(T.Level, lvl, state.levels.some(hasPay) ? limit : null),
+          field('Department', dep), field(T.Level, lvl),
           field('Reports to role', above, `Only roles on a higher ${T.level}.`),
           field('Acting holder', acting, 'Stands in while the role is vacant.')),
         el('div', 'checks', el('label', null, lead, 'Lead role of its department')),
@@ -1031,41 +1009,7 @@
         grid);
     }
 
-    // ---- Structure: import / export, recent changes -------------------------------------------
-    function transferSection() {
-      const note = el('div', 'notice');
-      const exportBtn = btn('Export structure', async (b) => {
-        App.notice(note, '');
-        b.disabled = true;
-        try {
-          const doc = await App.org('/structure/export');
-          const url = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
-          // target keeps lib.js's embed handler from sending this temporary link to the top frame
-          const a = el('a', { href: url, download: 'structure.json', target: '_self' });
-          document.body.append(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        } catch (e) { App.notice(note, e.message, true); }
-        b.disabled = false;
-      }, null);
-      const file = el('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Structure file (.json)' });
-      const text = el('textarea', { placeholder: 'Choose a .json file, or paste the JSON here', 'aria-label': 'Structure JSON', rows: 5 });
-      file.addEventListener('change', async () => { if (file.files[0]) text.value = await file.files[0].text(); });
-      const importBtn = btn('Import structure', (b) => {
-        let doc;
-        if (!text.value.trim()) return App.notice(note, 'Choose a .json file or paste the JSON first.', true);
-        try { doc = JSON.parse(text.value); } catch (e) { return App.notice(note, 'That is not valid JSON: ' + e.message, true); }
-        return write(b, () => App.org('/structure/import', { method: 'POST', body: { structure: doc } }),
-          (r) => ({ id: 'transfer', text: 'Imported: ' + Object.entries(r.created).map(([what, n]) => `${n} new ${what === 'levels' ? T.levels : what}`).join(', ') + '.' }));
-      }, null);
-      return section('transfer', 'Import and export',
-        el('p', 'muted', `The structure as one JSON document: what a step of the ladder is called, the ${T.levels} with their salary limits (and the currency and period of those), departments and roles. Importing matches by name, so importing the same document twice changes nothing. For a ladder of numbered bands with different job titles per department, see the example file `,
-          el('code', null, 'plane-app/mock/structure-example-bands.json'), '.'),
-        el('div', 'toolbar', file),
-        text,
-        el('div', 'row-actions', importBtn, exportBtn, note));
-    }
+    // ---- Structure: recent changes (Logs) -----------------------------------------------------
     function auditSection() {
       const box = el('div');
       const draw = (entries) => put(clear(box), table(['When', 'Who', 'Change'], entries.map((a) => el('tr', null,
@@ -1073,13 +1017,22 @@
       if (state.audit) draw(state.audit); else box.append(el('p', 'muted', 'Loading…'));
       App.org('/audit', { query: { area: 'chart', limit: 20 } }).then((r) => { state.audit = r.entries; if (box.isConnected) draw(r.entries); },
         (e) => { if (box.isConnected) put(clear(box), el('p', 'notice error', 'Could not load the recent changes: ' + e.message)); });
-      return section('audit', 'Recent changes', box);
+      return section('audit', 'Recent changes',
+        el('p', 'muted', 'The last 20 changes to the chart, newest first. The whole audit log is on the admin page, under Audit log.'),
+        box);
     }
+    /** Structure is drawn in four parts, one at a time: the ladder; departments and roles; permissions; logs. */
+    const PARTS = () => [['levels', T.Levels], ['org', 'Departments & roles'], ['permissions', 'Permissions'], ['logs', 'Logs']];
+    const PART_OF = { levels: 'levels', departments: 'org', roles: 'org', permissions: 'permissions', audit: 'logs' };   // the part that shows a section's message
     function renderStructure(panel) {
-      const s = state.s;
-      put(panel,
-        !s.levels.length && !s.roles.length ? el('p', 'hint', `Start with the ${T.levels}, then departments, then roles, then people.`) : null,
-        levelsSection(), departmentsSection(), rolesSection(), permissionsSection(), transferSection(), auditSection());
+      const parts = PARTS(), m = state.said;
+      if (m && PART_OF[m.id]) state.part = PART_OF[m.id];
+      if (!parts.some(([id]) => id === state.part)) state.part = 'levels';
+      const nav = el('div', { class: 'subtabs', role: 'tablist', 'aria-label': 'Parts of the structure', onkeydown: arrowTabs },
+        parts.map(([id, label]) => el('button', { type: 'button', role: 'tab', id: 'part-' + id, 'aria-selected': String(id === state.part),
+          'aria-controls': 'part-panel', onclick: () => { state.part = id; writeHash(); render(); } }, label)));
+      const draw = { levels: () => levelsSection(), org: () => [departmentsSection(), rolesSection()], permissions: () => permissionsSection(), logs: () => auditSection() };
+      put(panel, nav, put(el('div', { id: 'part-panel', class: 'part', role: 'tabpanel', 'aria-labelledby': 'part-' + state.part }), draw[state.part]()));
     }
 
     const RENDER = { chart: renderChart, team: renderTeam, roles: renderRoles, people: renderPeople, structure: renderStructure, profile: renderProfile };
@@ -1101,15 +1054,17 @@
         readHash();
         drawLinked();
       });
-      $('tabs').addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-        const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
-        if (!step || at < 0) return;
-        e.preventDefault();
-        const next = list[(at + step + list.length) % list.length];
-        next.focus();
-        next.click();
-      });
+      $('tabs').addEventListener('keydown', arrowTabs);
+    }
+    /** ← / → on a row of tabs: the next one takes focus and opens. */
+    function arrowTabs(e) {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      const list = [...e.currentTarget.children], at = list.indexOf(document.activeElement);
+      if (!step || at < 0) return;
+      e.preventDefault();
+      const next = list[(at + step + list.length) % list.length];
+      next.focus();
+      next.click();
     }
     init();
   </script>

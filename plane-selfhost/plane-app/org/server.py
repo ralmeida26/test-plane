@@ -37,6 +37,7 @@ import orgchart  # noqa: F401  (registers its routes)
 import planelog  # noqa: F401  (registers its routes)
 import rules
 import settings  # noqa: F401  (registers its routes)
+import setup  # noqa: F401  (registers its routes)
 import signup  # noqa: F401  (registers its routes)
 import tasks  # noqa: F401  (registers its routes)
 import tickets  # noqa: F401  (registers its routes)
@@ -112,6 +113,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_raw(self, answer):
+        """A handler's core.Raw as it is (setup.py: Plane's redirect, with its cookies)."""
+        self.send_response(answer.status)
+        for name, value in answer.headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(answer.body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if answer.body:
+            self.wfile.write(answer.body)
+
     def read_body(self):
         """Consume the body before answering: the proxy reuses upstream connections."""
         if self.headers.get("Transfer-Encoding"):
@@ -169,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(403, {"error": "origin not allowed"})
         query = {k: v[0] for k, v in urlparse.parse_qs(url.query).items()}
         body = {}
-        if raw:
+        if raw and not flags.get("raw"):
             try:
                 body = json.loads(raw.decode("utf-8"))
                 if not isinstance(body, dict):
@@ -194,13 +206,16 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(403, {"error": f"You are not a member of the {ws['name']} workspace"})
                     role = m["role"]
                 ctx = Ctx(conn, user, ws, role, query, body, match.groupdict(),
-                          cookie=self.headers.get("Cookie"), host=self.headers.get("Host"), headers=self.headers)
+                          cookie=self.headers.get("Cookie"), host=self.headers.get("Host"), headers=self.headers,
+                          raw=raw if flags.get("raw") else b"")
                 try:
                     result = handler(ctx)
                 except ApiError as exc:
                     conn.rollback()
                     return self.send_json(exc.code, {"error": exc.message, **exc.extra})
                 conn.commit()
+                if isinstance(result, core.Raw):
+                    return self.send_raw(result)
                 code, payload = result if isinstance(result, tuple) else (200, result)
                 return self.send_json(code, payload)
         except psycopg.Error as exc:
