@@ -15,8 +15,10 @@ the inbox, duplicates, saved filters, search, bulk reassign, escalation, recurri
 clock (one open shift, who is in, the flag, a manager's fix, hours).
 
 What a run leaves behind even without --keep:
-  - two more workspaces, /scenario-corporate and /scenario-bands, created on the first run with the
-    example structures imported (people the checks add there get an end date at once);
+  - two more workspaces, /scenario-corporate and /scenario-bands, created on the first run the way
+    God mode creates one (through Plane's ORM, seed.create_workspace_as_instance_admin: the web app
+    cannot create a workspace), with the example structures imported (people the checks add there
+    get an end date at once);
   - in the mock workspace: rows in the role map's history and the audit log (one person is moved to
     another department and back and gets an end date that is cleared again, her own open tasks are
     handed back to her; a role and a person are added and retired), a new key on the intake
@@ -682,17 +684,23 @@ def chart_scenarios(args):
 
     # ---- the same rules on two other companies, imported from a file ------------------------------
     mine = {w["slug"] for w in seed.as_list(ok("maya", "GET", "/api/users/me/workspaces/"))}
+    status, data = call("maya", "POST", "/api/workspaces/", {"name": f"Scenario {STAMP}", "slug": f"scenario-web-{STAMP}", "organization_size": "2-10"})
+    R.check("the web app cannot create a workspace, only God mode can (403 WORKSPACE_CREATION_IN_GOD_MODE_ONLY)",
+            status == 403 and isinstance(data, dict) and data.get("error_code") == "WORKSPACE_CREATION_IN_GOD_MODE_ONLY", (status, data))
     for n, (slug, title, filename) in enumerate(SCENARIO_COMPANIES, start=3):
         R.group(f"Chart {n}. Another company's structure, imported from {filename}")
         doc = json.load(open(os.path.join(HERE, filename)))
         if slug not in mine:
-            status, data = call("maya", "POST", "/api/workspaces/", {"name": title, "slug": slug, "organization_size": "2-10"})
-            if status == 403 and isinstance(data, dict) and data.get("error_code") == "WORKSPACE_LIMIT_REACHED":
-                R.note("an installation holds one workspace: set MAX_WORKSPACES=3 (or 0, no limit) in plane-app/plane.env "
-                       "and recreate org-api to run this part")
+            try:                                            # as God mode would: through Plane's ORM, owned by the instance admin
+                status, data = 201, seed.create_workspace_as_instance_admin(title, slug, seed.ADMIN["email"])
+            except RuntimeError as exc:
+                status, data = 403, str(exc)
+                if "limited to" in data:
+                    R.note("an installation holds one workspace: set MAX_WORKSPACES=3 (or 0, no limit) in plane-app/plane.env "
+                           "and recreate org-api to run this part")
             if not R.check(f"a second workspace exists for it (/{slug})", status in (200, 201), (status, data)):
                 continue
-            R.note(f"created the workspace /{slug}; it stays for later runs")
+            R.note(f"created the workspace /{slug} as God mode would; it stays for later runs")
         at = lambda path: path + ("&" if "?" in path else "?") + "workspace=" + slug
         first = ok("maya", "POST", at("/org/api/structure/import"), doc)
         again = ok("maya", "POST", at("/org/api/structure/import"), doc)

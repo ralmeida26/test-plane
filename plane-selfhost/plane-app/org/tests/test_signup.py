@@ -1,5 +1,5 @@
-"""Tests for signup.py: once the installation has its workspace, an address gets past the email step
-only when it is in a workspace or has an invitation that can still be accepted. Run against the real database inside a transaction that
+"""Tests for signup.py: an address gets past the email step only when it is in a workspace or has an
+invitation that can still be accepted. Run against the real database inside a transaction that
 is rolled back (the fixture is test_invitations.InvitationCase). Plane itself is not called:
 plane.forward is replaced, and what would have been handed on to Plane is looked at instead."""
 
@@ -127,12 +127,13 @@ class SignUpByInvitation(InvitationCase):
         for plane_says in ((400, {"error_code": 5005, "error_message": "INVALID_EMAIL"}), (429, {"error_code": 5900}), (500, None)):
             self.assertEqual(self.check("x", plane_says=plane_says)[0], plane_says)
 
-    def test_below_the_workspace_limit_anybody_signs_up(self):
-        self.assertEqual(self.check(self.address, limit=self.here + 1)[0], NEW)     # the first workspace is still to be made
-        self.assertEqual(self.check(self.address, limit=0)[0], NEW)                  # no limit
+    def test_the_rule_holds_before_the_first_workspace_and_without_a_limit_too(self):
+        """Workspaces are created in God mode only (workspaces.py), so a stranger has nothing to sign up for even then."""
+        for limit in (self.here + 1, 0):
+            self.assert_refused(self.check(self.address, limit=limit)[0], "INVITATION_REQUIRED")
         self.user("stray")
-        self.assertEqual(self.sign_in("stray", limit=self.here + 1)[0], ACCOUNT)
-        self.assertEqual(self.sign_in("stray", limit=0)[0], ACCOUNT)
+        for limit in (self.here + 1, 0):
+            self.assert_refused(self.sign_in("stray", limit=limit)[0], "NOT_A_MEMBER")
 
     def test_somebody_who_is_signed_in_is_asking_about_an_email_change(self):
         result, forward = self.check(self.address, cookie="session-id=abc123; csrftoken=x", me=200)

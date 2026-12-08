@@ -1,15 +1,14 @@
-"""Sign-up and sign-in by invitation, once the installation has its workspace.
+"""Sign-up and sign-in by invitation.
 
 Plane lets anybody create an account: on its sign-in and sign-up pages a person types an email
 address, the page asks POST /auth/email-check/ whether the address has an account, and then shows
-the password step: to sign up for a new address, to sign in for one that has an account. With one
-workspace per installation (workspaces.py) neither is of any use to somebody who is not in a
+the password step: to sign up for a new address, to sign in for one that has an account. Workspaces
+are created in God mode only (workspaces.py), so neither is of any use to somebody who is not in a
 workspace and was not invited to one: there is nothing to join and nothing can be created, which
 the person only finds out after the password step.
 
 So the proxy (Caddyfile) sends the email step here. Plane's answer is passed on as it is, except
-on an installation that has reached its workspace limit, for an address that is in no workspace
-and has no invitation waiting. That is refused, in the shape of Plane's own "sign-up disabled"
+for an address that is in no workspace and has no invitation waiting. That is refused, in the shape of Plane's own "sign-up disabled"
 error (error_code 5015) so that Plane's page stays on the email step and shows its banner, and
 with the reason in `error`, which apps.js writes into that banner:
 
@@ -28,16 +27,14 @@ with the reason in `error`, which apps.js writes into that banner:
   POST /org/api/signup/email-check      was POST /auth/email-check/     {"email"}
 
 Left to Plane: an account that is a member of a workspace or an instance admin, an address with an
-invitation that can still be accepted (new or not: an account has to sign in to accept it), a
-caller who is signed in (the profile page asks the same question before an email change), and an
-installation below its workspace limit (the first workspace has to be created by somebody).
-Plane's sign-up and sign-in requests themselves (POST /auth/sign-up/, /auth/sign-in/, form posts)
+invitation that can still be accepted (new or not: an account has to sign in to accept it), and a
+caller who is signed in (the profile page asks the same question before an email change). Plane's
+sign-up and sign-in requests themselves (POST /auth/sign-up/, /auth/sign-in/, form posts)
 are not looked at: Plane's pages cannot send them without passing the email step.
 """
 
 import invitations
 import plane
-import workspaces
 from core import ApiError, route
 
 SIGNUP_DISABLED = 5015          # Plane's AUTHENTICATION_ERROR_CODES["SIGNUP_DISABLED"]: its page shows a banner for it
@@ -98,7 +95,7 @@ def email_check(ctx):
     status, payload = plane.forward(ctx.host, "POST", "/auth/email-check/", ctx.body, headers)
     if status != 200 or not isinstance(payload, dict) or payload.get("existing") not in (True, False):
         return status, payload                              # Plane's own refusal (throttled, not an address)
-    if not workspaces.reached(ctx.conn)[0] or signed_in(ctx, headers):
+    if signed_in(ctx, headers):
         return status, payload
     email = str(ctx.body.get("email") or "").lower().strip()         # as Plane normalises it
     who = account(ctx.conn, email) if payload["existing"] else None

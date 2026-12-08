@@ -1,6 +1,7 @@
-// God mode (/god-mode/, Plane's instance admin app): one workspace per installation.
-// An installation holds MAX_WORKSPACES workspaces (org/workspaces.py) and the proxy refuses a
-// create request over the limit, from God mode too. God mode knows nothing of that: it keeps its
+// God mode (/god-mode/, Plane's instance admin app): where workspaces are created, one per installation.
+// Workspaces are created in God mode only and an installation holds MAX_WORKSPACES of them
+// (org/workspaces.py): the proxy refuses a create request over the limit, from God mode too. God mode
+// knows nothing of that: it keeps its
 // "Create workspace" buttons and answers a refusal with "Workspace could not be created. Please
 // try again.". So, once the limit is reached (GET /org/api/workspaces/limit), this script takes
 // the buttons away (they are links to .../workspace/create) and, on the create page itself, which

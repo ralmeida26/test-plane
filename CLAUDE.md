@@ -65,7 +65,10 @@ Never put secrets in the document: no values from `plane.env`, no password from
   `python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets,clock] [--quick] [--keep]`.
   They sign in as the mock people; never print the mock password. A run leaves audit rows, notifications and
   two workspaces (`scenario-corporate`, `scenario-bands`) behind, as its docstring says.
-  An installation holds one workspace (`MAX_WORKSPACES`, `org/workspaces.py`): the scenarios, and the seed
-  when another workspace exists, need `MAX_WORKSPACES=3` (or `0`) in `plane-app/plane.env` and `org-api` recreated.
+  Workspaces are created in God mode only (`org/workspaces.py` refuses the web app's `POST /api/workspaces/`);
+  the seed and the scenarios create theirs through Plane's ORM in the `api` container, as God mode would
+  (`seed.create_workspace_as_instance_admin`). An installation holds one workspace (`MAX_WORKSPACES`): the
+  scenarios, and the seed when another workspace exists, need `MAX_WORKSPACES=3` (or `0`) in `plane-app/plane.env`
+  and `org-api` recreated.
 - The scheduler only acts in workspaces that have the `TSK` project and the system user
   (`plane-app/org/setup-system.sh <slug>`; the seed runs it). `POST /org/api/rules/run` runs its slow pass now.

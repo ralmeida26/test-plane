@@ -10,7 +10,10 @@ Standard library only. Run from the host:
 
 What it creates (idempotent: re-running updates rather than duplicates):
   * mock accounts (sign-up through Plane's own auth), credentials in mock-users.json
-  * workspace "Northwind Claims" (slug `northwind-claims`, override with --workspace-*), owned by the mock admin
+  * workspace "Northwind Claims" (slug `northwind-claims`, override with --workspace-*), created the
+    way God mode creates one, through Plane's ORM: workspaces are created in God mode only (org-api
+    refuses the web app's request), so it is owned by the instance admin, the account that set up
+    the instance, with the mock admin as a workspace admin
   * project "Attendance" (identifier ATT): one work item per shift. Its creation
     time is the clock in, and moving it to Done sets Plane's completed_at, which
     is the clock out. Mock shifts are back-dated through Plane's ORM (the API
@@ -530,13 +533,67 @@ def reset_passwords(password, people):
 # --------------------------------------------------------------------------- workspace, projects
 
 def ensure_workspace(admin):
+    """The mock company's workspace, as the mock admin sees it. Workspaces are created in God mode only
+    (org/workspaces.py refuses POST /api/workspaces/), so it is created the way God mode does it."""
     for ws in as_list(admin.json("GET", "/api/users/me/workspaces/")):
         if ws["slug"] == WORKSPACE["slug"]:
             log(f"  workspace exists: {ws['name']} (/{ws['slug']})")
             return ws
-    ws = admin.json("POST", "/api/workspaces/", {**WORKSPACE, "organization_size": "2-10"})
-    log(f"  workspace created: {ws['name']} (/{ws['slug']})")
-    return ws
+    create_workspace_as_instance_admin(WORKSPACE["name"], WORKSPACE["slug"], ADMIN["email"])
+    for ws in as_list(admin.json("GET", "/api/users/me/workspaces/")):
+        if ws["slug"] == WORKSPACE["slug"]:
+            return ws
+    raise RuntimeError(f"workspace /{WORKSPACE['slug']} exists but {ADMIN['email']} does not see it")
+
+
+def workspace_limit():
+    """org-api's GET /org/api/workspaces/limit: {limit, reached, message}. No sign-in needed."""
+    with urllib.request.urlopen(BASE + "/org/api/workspaces/limit", timeout=30) as resp:
+        return json.loads(resp.read())
+
+
+def create_workspace_as_instance_admin(name, slug, admin_email, organization_size="2-10"):
+    """Create a workspace the way God mode does (Plane's POST /api/instances/workspaces/), through Plane's
+    ORM in the api container: owned by the instance admin, who is its first admin member, and with the
+    account `admin_email` as a workspace admin too. No sample project, as in God mode. Idempotent.
+    org-api's workspace limit (MAX_WORKSPACES) is respected: the limit is asked first and a full
+    installation stops here with org-api's own sentence."""
+    limit = workspace_limit()
+    if limit.get("reached"):
+        raise RuntimeError(f"{limit['message']} To seed another workspace next to the existing one, set MAX_WORKSPACES=3 "
+                           "(or 0) in plane-app/plane.env and recreate org-api.")
+    code = (
+        "import json, os\n"
+        "from plane.db.models import User, Workspace, WorkspaceMember\n"
+        "from plane.license.models import InstanceAdmin\n"
+        "from plane.utils.cache import invalidate_cache_directly\n"
+        "name, slug, size, admin_email = os.environ['W_NAME'], os.environ['W_SLUG'], os.environ['W_SIZE'], os.environ['W_ADMIN']\n"
+        "ia = InstanceAdmin.objects.filter(deleted_at__isnull=True).select_related('user').order_by('created_at').first()\n"
+        "if not ia:\n"
+        "    raise SystemExit('no instance admin yet: set up the instance in God mode (http://localhost/god-mode/) first')\n"
+        "admin = User.objects.filter(email=admin_email).first()\n"
+        "if not admin:\n"
+        "    raise SystemExit('no account for ' + admin_email)\n"
+        "ws = Workspace.objects.filter(slug=slug, deleted_at__isnull=True).first()\n"
+        "made = ws is None\n"
+        "if made:\n"
+        "    ws = Workspace.objects.create(name=name, slug=slug, owner=ia.user, organization_size=size)\n"
+        "for user in (ia.user, admin):\n"
+        "    wm, created = WorkspaceMember.objects.get_or_create(workspace=ws, member=user, defaults={'role': 20})\n"
+        "    if not created and (wm.role != 20 or not wm.is_active):\n"
+        "        wm.role = 20; wm.is_active = True; wm.save()\n"
+        "for path in ('/api/workspaces/', '/api/users/me/workspaces/', f'/api/workspaces/{slug}/members/'):\n"
+        "    invalidate_cache_directly(path=path, url_params=False, user=False, multiple=True)\n"
+        "print('WORKSPACE_JSON', json.dumps({'id': str(ws.id), 'name': ws.name, 'slug': ws.slug, 'owner': ia.user.email, 'created': made}))\n"
+    )
+    out = django_shell(code, {"W_NAME": name, "W_SLUG": slug, "W_SIZE": organization_size, "W_ADMIN": admin_email})
+    for line in out.splitlines():
+        if line.startswith("WORKSPACE_JSON "):
+            ws = json.loads(line[len("WORKSPACE_JSON "):])
+            log(f"  workspace {'created' if ws['created'] else 'exists'}, as God mode would create it: {ws['name']} (/{ws['slug']}), "
+                f"owned by the instance admin {ws['owner']}; {admin_email} is a workspace admin")
+            return ws
+    raise RuntimeError(f"could not create the workspace /{slug}:\n{out}")
 
 
 def invite(admin, slug, invitees):

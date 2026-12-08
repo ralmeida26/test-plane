@@ -63,9 +63,20 @@ def _message(payload):
 
 # --------------------------------------------------------------------------- as the caller
 
-def session_cookie(cookie_header):
-    m = re.search(r"(?:^|;\s*)session-id=([^;]+)", cookie_header or "")
+SESSION_COOKIE = "session-id"                # the web app's session
+ADMIN_SESSION_COOKIE = "admin-session-id"    # God mode's session (an hour): Plane reads it for every /api/instances/… request
+
+
+def session_cookie(cookie_header, name=SESSION_COOKIE):
+    m = re.search(r"(?:^|;\s*)" + re.escape(name) + r"=([^;]+)", cookie_header or "")
     return m.group(1) if m else None
+
+
+def admin_session_cookie(cookie_header):
+    """God mode's session cookie. Plane's session middleware takes admin-session-id for every path with
+    "instances" in it and session-id for everything else, so a God mode request that carries only the
+    web app's cookie is anonymous to Plane, and the other way round."""
+    return session_cookie(cookie_header, ADMIN_SESSION_COOKIE)
 
 
 def as_user(ctx, method, path, body=None, ok=(200, 201, 204)):

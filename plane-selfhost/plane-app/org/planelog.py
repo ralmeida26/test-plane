@@ -73,6 +73,18 @@ def _caller(ctx):
     if not user and plane.session_cookie(ctx.cookie):
         status, payload = plane.forward(ctx.host, "GET", "/api/users/me/", None, session(ctx))
         user = payload if status == 200 and isinstance(payload, dict) else None
+    return _named(ctx, user)
+
+
+def god_mode_caller(ctx):
+    """Who is calling from God mode: (user id, name) of the instance admin, asked of Plane with God mode's
+    own session cookie (GET /api/instances/admins/me/). The browser's web app session, if it has one
+    too, may be another account, so it is not asked."""
+    status, payload = plane.forward(ctx.host, "GET", "/api/instances/admins/me/", None, admin_session(ctx))
+    return _named(ctx, payload if status == 200 and isinstance(payload, dict) else None)
+
+
+def _named(ctx, user):
     if not user or not user.get("id"):
         return None, None
     row = ctx.conn.execute("SELECT id, display_name, first_name, last_name, email FROM users WHERE id = %s", (str(user["id"]),)).fetchone()
@@ -83,7 +95,15 @@ def session(ctx):
     sid = plane.session_cookie(ctx.cookie)
     if not sid:
         raise ApiError(401, "Your Plane session has ended; sign in again")
-    return {"Cookie": f"session-id={sid}"}
+    return {"Cookie": f"{plane.SESSION_COOKIE}={sid}"}
+
+
+def admin_session(ctx):
+    """God mode's session cookie alone, for Plane's /api/instances/… endpoints (workspaces.py)."""
+    sid = plane.admin_session_cookie(ctx.cookie)
+    if not sid:
+        raise ApiError(401, "Your God mode session has ended; sign in to God mode again")
+    return {"Cookie": f"{plane.ADMIN_SESSION_COOKIE}={sid}"}
 
 
 def write(ctx, workspace_id, entries):

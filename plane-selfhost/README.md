@@ -415,11 +415,15 @@ python3 -I plane-app/mock/scenarios.py
 python3 -I plane-app/mock/scenarios.py --only chart,tickets --quick
 ```
 
-An installation holds one workspace (`MAX_WORKSPACES`, read by `org-api`), and
-the chart group creates two more: put `MAX_WORKSPACES=3` (or `0`, no limit) in
-`plane-app/plane.env` and recreate `org-api` before a first run, and take it out
-again afterwards. The seed creates its workspace through the same request, so
-on an installation that already has another workspace it needs the same.
+Workspaces are created in God mode only (`org-api` refuses the web app's
+request), and an installation holds one (`MAX_WORKSPACES`, read by `org-api`).
+The seed and the scenarios create theirs the way God mode does, through Plane's
+ORM in the `api` container, owned by the instance admin
+(`seed.create_workspace_as_instance_admin`), and ask `org-api` for the limit
+first. The chart group creates two more workspaces: put `MAX_WORKSPACES=3` (or
+`0`, no limit) in `plane-app/plane.env` and recreate `org-api` before a first
+run, and take it out again afterwards. The seed needs the same on an
+installation that already has another workspace.
 
 Groups: `chart` (who may edit, the role-map rules, and the same rules on the
 two example companies imported into the workspaces `/scenario-corporate` and
@@ -460,9 +464,10 @@ plane-app/make-env.sh   # writes plane-app/plane.env from plane.env.example with
 ./setup.sh start        # pulls the v1.5.0 images (setup.sh reads APP_RELEASE from plane.env) and starts everything
 ```
 
-Then open http://localhost. On a fresh instance Plane first asks you to set up the instance (an
-admin account, at http://localhost/god-mode); create your own account after that and seed the mock
-company with its email:
+Then open http://localhost. On a fresh instance Plane first asks you to set up the instance (your
+admin account, at http://localhost/god-mode). Workspaces are created in God mode only: create the
+company's there (God mode → Workspaces), or let the seed do it the same way, and seed the mock
+company with your email:
 
 ```bash
 python3 -I plane-app/mock/seed.py --invite you@example.com
