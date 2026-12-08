@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS custom_audit (
     at            timestamptz NOT NULL DEFAULT clock_timestamp(),
     actor_user_id uuid REFERENCES users (id) ON DELETE SET NULL,
     actor_name    text,
-    area          text NOT NULL CHECK (area IN ('chart', 'tickets', 'shifts', 'settings')),
+    area          text NOT NULL CHECK (area IN ('chart', 'tickets', 'shifts', 'settings', 'workspace', 'project')),
     action        text NOT NULL,
     entity_type   text NOT NULL,
     entity_id     uuid,
@@ -171,9 +171,13 @@ CREATE TABLE IF NOT EXISTS custom_audit (
 );
 -- Wall-clock time, not transaction time: several rows written by one request keep their order.
 ALTER TABLE custom_audit ALTER COLUMN at SET DEFAULT clock_timestamp();
+-- The areas 'workspace' and 'project' (planelog.py: Plane's settings pages) came later.
+ALTER TABLE custom_audit DROP CONSTRAINT IF EXISTS custom_audit_area_check;
+ALTER TABLE custom_audit ADD CONSTRAINT custom_audit_area_check
+    CHECK (area IN ('chart', 'tickets', 'shifts', 'settings', 'workspace', 'project'));
 CREATE INDEX IF NOT EXISTS custom_audit_at_idx ON custom_audit (workspace_id, at DESC);
 CREATE INDEX IF NOT EXISTS custom_audit_entity_idx ON custom_audit (entity_id);
-COMMENT ON TABLE custom_audit IS 'Custom (not Plane): audit trail of chart, shift and settings changes made through org-api.';
+COMMENT ON TABLE custom_audit IS 'Custom (not Plane): audit trail of chart, shift and settings changes made through org-api, and of what is changed on Plane''s workspace and project settings pages.';
 
 -- Per-workspace settings (limits and thresholds), one row per key.
 CREATE TABLE IF NOT EXISTS custom_setting (

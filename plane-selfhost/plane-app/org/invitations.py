@@ -38,7 +38,8 @@ from datetime import timezone
 from urllib.parse import quote
 
 import plane
-from core import ApiError, as_text, as_uuid, route
+import planelog
+from core import ApiError, as_text, as_uuid, route, workspace_by_slug
 
 VALID_DAYS = 7
 EXPIRES_AT = f"i.created_at + make_interval(days => {VALID_DAYS})"     # SQL, for a workspace_member_invites row named i
@@ -90,8 +91,12 @@ def join(ctx, method):
         (invitation_id, slug)).fetchone()
     if late:
         raise ApiError(410, expired_message(late["expires_at"]), error_code="INVITATION_EXPIRED", expired_at=late["expires_at"])
-    return plane.forward(ctx.host, method, f"/api/workspaces/{quote(slug, safe='')}/invitations/{invitation_id}/join/",
-                         ctx.body if method == "POST" else None, caller(ctx))
+    target = f"/api/workspaces/{quote(slug, safe='')}/invitations/{invitation_id}/join/"
+    if method != "POST":
+        return plane.forward(ctx.host, method, target, None, caller(ctx))
+    ws = workspace_by_slug(ctx.conn, slug)             # the answer (joined, declined) goes to the audit log
+    answer = lambda: plane.forward(ctx.host, "POST", target, ctx.body, caller(ctx))
+    return planelog.workspace(ctx, ws["id"], answer) if ws else answer()
 
 
 @route("GET", "/invitations/join", auth=False)
@@ -127,7 +132,13 @@ def accept_my_invitations(ctx):
         raise ApiError(410, f"{'An invitation' if len(late) == 1 else 'Some invitations'} you selected expired. Invitations are valid for "
                             f"{VALID_DAYS} days; reload the page and ask an admin of that workspace to send it again.",
                        error_code="INVITATION_EXPIRED", expired=sorted(late))
-    return plane.forward(ctx.host, "POST", MINE, ctx.body, caller(ctx))
+    ids = uuids(ctx.body.get("invitations"))
+    spaces = [r["workspace_id"] for r in ctx.conn.execute(
+        "SELECT DISTINCT workspace_id FROM workspace_member_invites WHERE id = ANY(%s) AND deleted_at IS NULL", (ids,)).fetchall()] if ids else []
+    call = lambda: plane.forward(ctx.host, "POST", MINE, ctx.body, caller(ctx))
+    for workspace_id in spaces[1:]:                    # each workspace joined gets its audit row
+        call = (lambda inner, w: lambda: planelog.workspace(ctx, w, inner))(call, workspace_id)
+    return planelog.workspace(ctx, spaces[0], call) if spaces else call()
 
 
 # --------------------------------------------------------------------------- for the admin's Members settings page
@@ -171,6 +182,7 @@ def resend_invitation(ctx):
         raise ApiError(400, f"{invitation['email']} is already a member of this workspace; remove the invitation instead",
                        error_code="ALREADY_A_MEMBER")
     base = f"/api/workspaces/{quote(ctx.ws['slug'], safe='')}/invitations/"
+    before = planelog.workspace_state(ctx.conn, ctx.ws_id)
     plane.as_user(ctx, "DELETE", f"{base}{invitation['id']}/")
     try:
         plane.as_user(ctx, "POST", base, {"emails": [{"email": invitation["email"], "role": invitation["role"]}]})
@@ -185,5 +197,6 @@ def resend_invitation(ctx):
     if not fresh:
         raise ApiError(502, f"The earlier invitation to {invitation['email']} was withdrawn, but Plane did not make a new one. "
                             f"Invite {invitation['email']} again with Add member.", error_code="INVITATION_WITHDRAWN_NOT_SENT")
+    planelog.write(ctx, ctx.ws_id, planelog.workspace_changes(ctx.conn, before, planelog.workspace_state(ctx.conn, ctx.ws_id), ctx.user_id))
     return {"invitation": fresh, "valid_days": VALID_DAYS,
             "message": f"A new invitation was sent to {fresh['email']}, valid for {VALID_DAYS} days. The link in the earlier email no longer works."}

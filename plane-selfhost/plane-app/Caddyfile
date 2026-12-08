@@ -173,6 +173,85 @@
 		reverse_proxy org-api:8080
 	}
 
+	# Plane's settings pages, logged (org/planelog.py): what is changed under workspace settings
+	# (General, Members) and project settings (General, Members) goes to org-api first, which hands
+	# the request on to Plane as it came and writes what it changed to the audit log. Reading (GET on
+	# the same paths) stays Plane's. The member requests above and the two ways of accepting an
+	# invitation are logged by their own modules. There is no fallback to Plane here: a change that
+	# cannot be logged is not made.
+	@workspaceupdate {
+		method PATCH PUT
+		path_regexp workspaceupdate ^/api/workspaces/([^/]+)/?$
+	}
+	handle @workspaceupdate {
+		rewrite * /org/api/plane/workspace?workspace={re.workspaceupdate.1}
+		reverse_proxy org-api:8080
+	}
+	@workspaceasset {
+		method PATCH DELETE
+		path_regexp workspaceasset ^/api/assets/v2/workspaces/([^/]+)/([0-9a-fA-F-]{36})/?$
+	}
+	handle @workspaceasset {
+		rewrite * /org/api/plane/workspace/asset?workspace={re.workspaceasset.1}&asset={re.workspaceasset.2}
+		reverse_proxy org-api:8080
+	}
+	@inviteadd {
+		method POST
+		path_regexp inviteadd ^/api/workspaces/([^/]+)/invitations/?$
+	}
+	handle @inviteadd {
+		rewrite * /org/api/plane/invitations?workspace={re.inviteadd.1}
+		reverse_proxy org-api:8080
+	}
+	@inviteone {
+		method PATCH DELETE
+		path_regexp inviteone ^/api/workspaces/([^/]+)/invitations/([0-9a-fA-F-]{36})/?$
+	}
+	handle @inviteone {
+		rewrite * /org/api/plane/invitations/one?workspace={re.inviteone.1}&invitation={re.inviteone.2}
+		reverse_proxy org-api:8080
+	}
+	@projectupdate {
+		method PATCH PUT DELETE
+		path_regexp projectupdate ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/?$
+	}
+	handle @projectupdate {
+		rewrite * /org/api/plane/project?workspace={re.projectupdate.1}&project={re.projectupdate.2}
+		reverse_proxy org-api:8080
+	}
+	@projectarchive {
+		method POST DELETE
+		path_regexp projectarchive ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/archive/?$
+	}
+	handle @projectarchive {
+		rewrite * /org/api/plane/project/archive?workspace={re.projectarchive.1}&project={re.projectarchive.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberadd {
+		method POST
+		path_regexp projectmemberadd ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/?$
+	}
+	handle @projectmemberadd {
+		rewrite * /org/api/plane/project/members?workspace={re.projectmemberadd.1}&project={re.projectmemberadd.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberleave {
+		method POST
+		path_regexp projectmemberleave ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/leave/?$
+	}
+	handle @projectmemberleave {
+		rewrite * /org/api/plane/project/members/leave?workspace={re.projectmemberleave.1}&project={re.projectmemberleave.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberone {
+		method PATCH DELETE
+		path_regexp projectmemberone ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/([0-9a-fA-F-]{36})/?$
+	}
+	handle @projectmemberone {
+		rewrite * /org/api/plane/project/members/one?workspace={re.projectmemberone.1}&project={re.projectmemberone.2}&member={re.projectmemberone.3}
+		reverse_proxy org-api:8080
+	}
+
 	# One workspace per installation (MAX_WORKSPACES): Plane's two ways of creating a workspace go to
 	# org-api first, which refuses one over the limit and otherwise hands the request on to Plane
 	# (org/workspaces.py). @workspacecreate is any signed-in person, @godworkspacecreate the instance

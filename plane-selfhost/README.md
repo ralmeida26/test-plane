@@ -356,6 +356,7 @@ plane-app/
   org/rolemap.py       the role-map rules: reporting lines, permissions, checks (no database)
   org/avail.py         clocked in / on leave / open tasks per person
   org/audit.py         the audit trail
+  org/planelog.py      Plane's workspace and project settings pages (General, Members), logged to the audit trail
   org/settings.py      per-workspace settings (limits, thresholds, the company's words)
   org/tasks.py         tasks: lists, detail, create, assign, take, release, comments, task types, intake templates
   org/taskrules.py     task rules without a database: statuses, working days, escalation steps, recurrence, chain order

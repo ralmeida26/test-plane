@@ -26,6 +26,7 @@ none yet, and Plane's instance information is public. Plane still checks who is 
 import os
 
 import plane
+import planelog
 from core import ApiError, route
 
 try:
@@ -63,7 +64,14 @@ def create(ctx):
     if not sid:
         raise ApiError(401, "Your Plane session has ended; sign in again")
     path = "/api/instances/workspaces/" if ctx.query.get("via") == "instance" else "/api/workspaces/"
-    return plane.forward(ctx.host, "POST", path, ctx.body, {"Cookie": f"session-id={sid}"})
+    status, payload = plane.forward(ctx.host, "POST", path, ctx.body, {"Cookie": f"session-id={sid}"})
+    made = ctx.conn.execute("SELECT id, name, slug FROM workspaces WHERE id::text = %s AND deleted_at IS NULL",
+                            (str(payload.get("id")),)).fetchone() if planelog.ok(status) and isinstance(payload, dict) else None
+    if made:                                           # the first row of the new workspace's audit log
+        planelog.write(ctx, made["id"], [{"area": "workspace", "action": "workspace_created", "entity_type": "workspace",
+                                          "entity_id": made["id"], "summary": f"Created the workspace \"{made['name']}\"",
+                                          "after": {"name": made["name"], "slug": made["slug"]}}])
+    return status, payload
 
 
 @route("GET", "/workspaces/instance", auth=False)

@@ -34,6 +34,7 @@ import invitations  # noqa: F401  (registers its routes)
 import members  # noqa: F401  (registers its routes)
 import notify  # noqa: F401  (registers its routes)
 import orgchart  # noqa: F401  (registers its routes)
+import planelog  # noqa: F401  (registers its routes)
 import rules
 import settings  # noqa: F401  (registers its routes)
 import signup  # noqa: F401  (registers its routes)

@@ -13,7 +13,8 @@ Every other member is as Plane has it: another workspace admin can leave and can
 Plane has no setting for any of this, so the proxy (Caddyfile) sends Plane's three requests here
 instead of to Plane. This module checks them and then hands the request on to Plane as it came, so
 Plane still decides everything else (who may change roles or remove members at all, the last admin
-of a workspace, the only admin of a project, its own messages).
+of a workspace, the only admin of a project, its own messages). A change Plane makes is written to
+the audit log (planelog.py).
 
   PATCH  /org/api/members/role?workspace=<slug>&member=<id>     was PATCH  /api/workspaces/<slug>/members/<id>/
                                                                 (the role select on Plane's Members settings page)
@@ -31,6 +32,7 @@ that is deactivated altogether are not looked at here: they stay Plane's.
 from urllib.parse import quote
 
 import plane
+import planelog
 from core import ApiError, as_uuid, route
 
 ROLE_LOCKED = "This member is the instance admin. The instance admin's role in a workspace cannot be changed."
@@ -50,10 +52,12 @@ def target_member(ctx):
 
 
 def hand_on(ctx, method, path, body=None):
+    """To Plane as it came; what it changes in the workspace's members goes to the audit log (planelog.py)."""
     sid = plane.session_cookie(ctx.cookie)
     if not sid:
         raise ApiError(401, "Your Plane session has ended; sign in again")
-    return plane.forward(ctx.host, method, f"/api/workspaces/{quote(ctx.ws['slug'], safe='')}/members/{path}/", body, {"Cookie": f"session-id={sid}"})
+    target = f"/api/workspaces/{quote(ctx.ws['slug'], safe='')}/members/{path}/"
+    return planelog.workspace(ctx, ctx.ws_id, lambda: plane.forward(ctx.host, method, target, body, {"Cookie": f"session-id={sid}"}))
 
 
 @route("PATCH", "/members/role", write=True)
