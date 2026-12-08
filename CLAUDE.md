@@ -49,7 +49,8 @@ Never put secrets in the document: no values from `plane.env`, no password from
 ## Applying changes to the running system
 
 - Pages under `plane-app/static/` are bind-mounted: edit and reload, no restart.
-- `Caddyfile` → recreate the proxy; any file under `org/` → recreate `org-api`; `web/index.html` → recreate `web`:
+- `Caddyfile` → recreate the proxy; any file under `org/` → recreate `org-api`; `web/index.html` → recreate `web`;
+  `admin/index.html` (God mode, with the script tag for `static/god.js`) → recreate `admin`:
   `docker compose -f plane-app/docker-compose.yaml --env-file plane-app/plane.env up -d --no-deps --force-recreate <service>`
   (run from `plane-selfhost/`).
 - Run the seed from `plane-selfhost/` with `python3 -I plane-app/mock/seed.py …`.
@@ -64,5 +65,7 @@ Never put secrets in the document: no values from `plane.env`, no password from
   `python3 -I plane-app/mock/scenarios.py [--only chart,tasks,tickets,clock] [--quick] [--keep]`.
   They sign in as the mock people; never print the mock password. A run leaves audit rows, notifications and
   two workspaces (`scenario-corporate`, `scenario-bands`) behind, as its docstring says.
+  An installation holds one workspace (`MAX_WORKSPACES`, `org/workspaces.py`): the scenarios, and the seed
+  when another workspace exists, need `MAX_WORKSPACES=3` (or `0`) in `plane-app/plane.env` and `org-api` recreated.
 - The scheduler only acts in workspaces that have the `TSK` project and the system user
   (`plane-app/org/setup-system.sh <slug>`; the seed runs it). `POST /org/api/rules/run` runs its slow pass now.

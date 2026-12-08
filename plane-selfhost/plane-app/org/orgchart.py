@@ -31,7 +31,7 @@ LEVEL_COLS = ("id, name, rank, can_create_tickets, can_assign, can_reassign, can
 PAY_COLS = ("salary_min", "salary_max")           # the pay band of a level: only chart editors see it
 ROLE_COLS = ("id, name, department_id, level_id, reports_to_role_id, acting_person_id, can_create_tickets, can_assign, "
              "can_reassign, can_edit_chart, can_fix_shifts, assign_scope, assign_departments, visibility_scope")
-PERSON_COLS = "id, user_id, full_name, email, role_id, reports_to_role_id, start_date, end_date, updated_at"
+PERSON_COLS = "id, user_id, full_name, email, role_id, reports_to_role_id, start_date, end_date, updated_at, link_by_email"
 
 # Other modules (tasks) register callbacks here; each is called as fn(ctx, structure_before, person_row, ...).
 on_person_moved, on_person_left, on_department_merged = [], [], []
@@ -57,8 +57,40 @@ def apply_due_changes(conn, workspace_id, today):
     return len(due)
 
 
+def link_logins(conn, workspace_id, today):
+    """Link a login to the employee record that carries its email address. Runs before every read
+    of the chart, so a person who signs up and joins the workspace is in the chart the first time
+    anybody (or the scheduler) looks, without HR claiming the parked login.
+
+    A person is linked when they have no login, an email, have not left, and link_by_email is set
+    (it is cleared when HR unlinks a login by hand); the login when it is an active, human member
+    of this workspace with that address and is not linked to anybody else. Two people without a
+    login who carry the same address are left for HR: nothing says which of them the login is."""
+    linked = conn.execute(
+        """WITH candidate AS (
+               SELECT p.id AS person_id, u.id AS user_id, u.email, count(*) OVER (PARTITION BY u.id) AS people
+                 FROM custom_person p
+                 JOIN users u ON u.email = lower(btrim(p.email)) AND u.is_active AND NOT u.is_bot
+                 JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.member_id = u.id
+                                          AND wm.is_active AND wm.deleted_at IS NULL
+                WHERE p.workspace_id = %s AND p.user_id IS NULL AND p.link_by_email
+                  AND (p.end_date IS NULL OR p.end_date > %s)
+                  AND NOT EXISTS (SELECT 1 FROM custom_person o WHERE o.workspace_id = p.workspace_id AND o.user_id = u.id))
+           UPDATE custom_person p SET user_id = c.user_id, updated_at = now()
+             FROM candidate c
+            WHERE p.id = c.person_id AND c.people = 1 AND p.user_id IS NULL
+        RETURNING p.id, p.full_name, c.user_id, c.email""", (workspace_id, today)).fetchall()
+    for row in linked:
+        audit.record_system(conn, workspace_id, "chart", "login_linked", "person", row["id"],
+                            f"{row['full_name']}: login linked automatically ({row['email']} joined the workspace "
+                            "and is the email on their employee record)",
+                            before={"user_id": None}, after={"user_id": row["user_id"]})
+    return len(linked)
+
+
 def load_structure(conn, workspace_id, today):
     apply_due_changes(conn, workspace_id, today)
+    link_logins(conn, workspace_id, today)
     levels = conn.execute(f"SELECT {LEVEL_COLS} FROM custom_level WHERE workspace_id = %s AND retired_at IS NULL ORDER BY rank",
                           (workspace_id,)).fetchall()
     departments = conn.execute(
@@ -113,6 +145,7 @@ def person_view(S, p, names=None):
         "department_id": dept["id"] if dept else None, "department_name": dept["name"] if dept else None,
         "reports_to_role_id": p["reports_to_role_id"], "reporting_role_id": S.reporting_role_id(p) if role else None,
         "manager_id": manager_id, "start_date": p["start_date"], "end_date": p["end_date"], "status": status,
+        "link_by_email": p.get("link_by_email", True),
     }
 
 
@@ -748,6 +781,13 @@ def update_person(ctx):
     if "user_id" in b:
         fields["user_id"] = as_uuid(b["user_id"], "user_id")
         check_login(ctx, S, fields["user_id"], p["id"])
+    # link_logins() links the login that carries the person's email. A login HR takes off by hand
+    # must stay off, or the next read of the chart would put it straight back; a new address is a
+    # new question, so it is asked again.
+    if "user_id" in fields and fields["user_id"] is None and p["user_id"] is not None:
+        fields["link_by_email"] = False
+    if "email" in fields and (fields["email"] or "").strip().lower() != (p["email"] or "").strip().lower():
+        fields["link_by_email"] = True
     if "start_date" in b:
         fields["start_date"] = as_date(b["start_date"], "start_date", required=True)
 
@@ -807,7 +847,7 @@ def update_person(ctx):
     for key in ("full_name", "email", "user_id", "start_date"):
         if key in fields and fields[key] != p[key]:
             notes.append({"full_name": "renamed", "email": "email changed", "start_date": "start date changed",
-                          "user_id": "login linked" if fields[key] else "login unlinked"}[key])
+                          "user_id": "login linked" if fields[key] else "login unlinked (it is not linked again by email)"}[key])
     if notes:
         changed = {k: v for k, v in fields.items() if p.get(k) != v}
         audit.record(ctx, "chart", "person_changed", "person", p["id"], f"{p['full_name']}: " + "; ".join(notes),

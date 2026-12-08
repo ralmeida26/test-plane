@@ -30,12 +30,17 @@ import core
 from core import ApiError, Ctx, connect, dumps
 
 import home  # noqa: F401  (registers its routes)
+import invitations  # noqa: F401  (registers its routes)
+import members  # noqa: F401  (registers its routes)
 import notify  # noqa: F401  (registers its routes)
 import orgchart  # noqa: F401  (registers its routes)
+import planelog  # noqa: F401  (registers its routes)
 import rules
 import settings  # noqa: F401  (registers its routes)
+import signup  # noqa: F401  (registers its routes)
 import tasks  # noqa: F401  (registers its routes)
 import tickets  # noqa: F401  (registers its routes)
+import workspaces  # noqa: F401  (registers its routes)
 
 PLANE_API_URL = os.environ.get("PLANE_API_URL", "http://api:8000").rstrip("/")
 PORT = int(os.environ.get("PORT", "8080"))
@@ -95,6 +100,10 @@ class Handler(BaseHTTPRequestHandler):
         log.info("%s " + fmt, self.client_address[0], *args)
 
     def send_json(self, code, payload):
+        if code == 204:                    # handed on from Plane (invitations.py): "No Content" carries no body
+            self.send_response(code)
+            self.send_header("Cache-Control", "no-store")
+            return self.end_headers()
         body = dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")

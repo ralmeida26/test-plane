@@ -17,6 +17,17 @@ def record(ctx, area, action, entity_type, entity_id, summary, before=None, afte
          Jsonb(jsonable(after)) if after is not None else None))
 
 
+def record_for(conn, workspace_id, actor_user_id, actor_name, area, action, entity_type, entity_id, summary, before=None, after=None):
+    """As record(), for a caller who is not ctx.user: on the endpoints that take no sign-in, and
+    for the person an invitation belongs to (planelog.py)."""
+    conn.execute(
+        """INSERT INTO custom_audit (workspace_id, actor_user_id, actor_name, area, action, entity_type, entity_id, summary, before, after)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+        (workspace_id, actor_user_id, actor_name, area, action, entity_type, entity_id, summary[:1000],
+         Jsonb(jsonable(before)) if before is not None else None,
+         Jsonb(jsonable(after)) if after is not None else None))
+
+
 def record_system(conn, workspace_id, area, action, entity_type, entity_id, summary, before=None, after=None):
     """As record(), for changes made by the scheduler rather than by a signed-in person."""
     conn.execute(

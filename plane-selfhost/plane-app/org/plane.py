@@ -85,6 +85,15 @@ def as_user(ctx, method, path, body=None, ok=(200, 201, 204)):
     return payload
 
 
+def forward(host, method, path, body, headers):
+    """Hand a request on to Plane and give back (status, payload) exactly as Plane answered. For
+    the Plane endpoints org-api stands in front of (members.py): the caller there is Plane's own
+    web app or an API client, so Plane's status and wording reach it unchanged. `headers` carries
+    what identifies the caller to Plane (the session cookie or the API key)."""
+    status, payload, _ = _call(method, path, {**headers, **({"Host": host} if host else {})}, body)
+    return status, payload
+
+
 # --------------------------------------------------------------------------- as the system bot
 
 _bot_lock = threading.Lock()

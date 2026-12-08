@@ -19,6 +19,16 @@
 		file_server
 	}
 
+	# The script injected into God mode's index.html (see web/update-index.sh): static/god.js, which
+	# takes God mode's "Create workspace" buttons away once the installation has its one workspace.
+	@godscript path /apps/god-mode.js
+	handle @godscript {
+		root * /srv/static
+		rewrite * /god.js
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# Shared helper and styles of the pages that talk to org-api: static/lib.js, static/lib.css
 	@applib path /apps/lib.js /apps/lib.css
 	handle @applib {
@@ -112,6 +122,192 @@
 	handle_path /docs/pdf/* {
 		root * /srv/static/docs
 		file_server
+	}
+
+	# The instance admin's place in a workspace: Plane's three requests that change a member's role,
+	# remove a member and leave the workspace go to org-api first, which refuses them for an instance
+	# admin and otherwise hands the request on to Plane (org/members.py). Reading a member (GET on the
+	# same path) stays Plane's.
+	@memberrole {
+		method PATCH
+		path_regexp memberrole ^/api/workspaces/([^/]+)/members/([^/]+)/?$
+	}
+	handle @memberrole {
+		rewrite * /org/api/members/role?workspace={re.memberrole.1}&member={re.memberrole.2}
+		reverse_proxy org-api:8080
+	}
+	@memberremove {
+		method DELETE
+		path_regexp memberremove ^/api/workspaces/([^/]+)/members/([^/]+)/?$
+	}
+	handle @memberremove {
+		rewrite * /org/api/members/remove?workspace={re.memberremove.1}&member={re.memberremove.2}
+		reverse_proxy org-api:8080
+	}
+	@memberleave {
+		method POST
+		path_regexp memberleave ^/api/workspaces/([^/]+)/members/leave/?$
+	}
+	handle @memberleave {
+		rewrite * /org/api/members/leave?workspace={re.memberleave.1}
+		reverse_proxy org-api:8080
+	}
+
+	# Invitations expire after 7 days: Plane's two ways of accepting an invitation go to org-api first,
+	# which refuses an expired one and otherwise hands the request on to Plane (org/invitations.py).
+	# @invitejoin is the page the link in the email opens; @myinvites is the signed-in person's own list.
+	@invitejoin {
+		method GET POST
+		path_regexp invitejoin ^/api/workspaces/([^/]+)/invitations/([^/]+)/join/?$
+	}
+	handle @invitejoin {
+		rewrite * /org/api/invitations/join?workspace={re.invitejoin.1}&invitation={re.invitejoin.2}
+		reverse_proxy org-api:8080
+	}
+	@myinvites {
+		method GET POST
+		path /api/users/me/workspaces/invitations /api/users/me/workspaces/invitations/
+	}
+	handle @myinvites {
+		rewrite * /org/api/invitations/mine
+		reverse_proxy org-api:8080
+	}
+
+	# Plane's settings pages, logged (org/planelog.py): what is changed under workspace settings
+	# (General, Members) and project settings (General, Members) goes to org-api first, which hands
+	# the request on to Plane as it came and writes what it changed to the audit log. Reading (GET on
+	# the same paths) stays Plane's. The member requests above and the two ways of accepting an
+	# invitation are logged by their own modules. There is no fallback to Plane here: a change that
+	# cannot be logged is not made.
+	@workspaceupdate {
+		method PATCH PUT
+		path_regexp workspaceupdate ^/api/workspaces/([^/]+)/?$
+	}
+	handle @workspaceupdate {
+		rewrite * /org/api/plane/workspace?workspace={re.workspaceupdate.1}
+		reverse_proxy org-api:8080
+	}
+	@workspaceasset {
+		method PATCH DELETE
+		path_regexp workspaceasset ^/api/assets/v2/workspaces/([^/]+)/([0-9a-fA-F-]{36})/?$
+	}
+	handle @workspaceasset {
+		rewrite * /org/api/plane/workspace/asset?workspace={re.workspaceasset.1}&asset={re.workspaceasset.2}
+		reverse_proxy org-api:8080
+	}
+	@inviteadd {
+		method POST
+		path_regexp inviteadd ^/api/workspaces/([^/]+)/invitations/?$
+	}
+	handle @inviteadd {
+		rewrite * /org/api/plane/invitations?workspace={re.inviteadd.1}
+		reverse_proxy org-api:8080
+	}
+	@inviteone {
+		method PATCH DELETE
+		path_regexp inviteone ^/api/workspaces/([^/]+)/invitations/([0-9a-fA-F-]{36})/?$
+	}
+	handle @inviteone {
+		rewrite * /org/api/plane/invitations/one?workspace={re.inviteone.1}&invitation={re.inviteone.2}
+		reverse_proxy org-api:8080
+	}
+	@projectupdate {
+		method PATCH PUT DELETE
+		path_regexp projectupdate ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/?$
+	}
+	handle @projectupdate {
+		rewrite * /org/api/plane/project?workspace={re.projectupdate.1}&project={re.projectupdate.2}
+		reverse_proxy org-api:8080
+	}
+	@projectarchive {
+		method POST DELETE
+		path_regexp projectarchive ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/archive/?$
+	}
+	handle @projectarchive {
+		rewrite * /org/api/plane/project/archive?workspace={re.projectarchive.1}&project={re.projectarchive.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberadd {
+		method POST
+		path_regexp projectmemberadd ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/?$
+	}
+	handle @projectmemberadd {
+		rewrite * /org/api/plane/project/members?workspace={re.projectmemberadd.1}&project={re.projectmemberadd.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberleave {
+		method POST
+		path_regexp projectmemberleave ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/leave/?$
+	}
+	handle @projectmemberleave {
+		rewrite * /org/api/plane/project/members/leave?workspace={re.projectmemberleave.1}&project={re.projectmemberleave.2}
+		reverse_proxy org-api:8080
+	}
+	@projectmemberone {
+		method PATCH DELETE
+		path_regexp projectmemberone ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/members/([0-9a-fA-F-]{36})/?$
+	}
+	handle @projectmemberone {
+		rewrite * /org/api/plane/project/members/one?workspace={re.projectmemberone.1}&project={re.projectmemberone.2}&member={re.projectmemberone.3}
+		reverse_proxy org-api:8080
+	}
+
+	# One workspace per installation (MAX_WORKSPACES): Plane's two ways of creating a workspace go to
+	# org-api first, which refuses one over the limit and otherwise hands the request on to Plane
+	# (org/workspaces.py). @workspacecreate is any signed-in person, @godworkspacecreate the instance
+	# admin in God mode. @instanceinfo is Plane's public instance information: org-api passes it on
+	# with "workspace creation disabled" set at the limit, which is what makes Plane's own pages take
+	# their "Create workspace" entries away. If org-api does not answer, handle_errors below gives
+	# Plane's own answer instead, so Plane's pages still load.
+	@workspacecreate {
+		method POST
+		path /api/workspaces /api/workspaces/
+	}
+	handle @workspacecreate {
+		rewrite * /org/api/workspaces/create
+		reverse_proxy org-api:8080
+	}
+	@godworkspacecreate {
+		method POST
+		path /api/instances/workspaces /api/instances/workspaces/
+	}
+	handle @godworkspacecreate {
+		rewrite * /org/api/workspaces/create?via=instance
+		reverse_proxy org-api:8080
+	}
+	@instanceinfo {
+		method GET
+		path /api/instances /api/instances/
+	}
+	handle @instanceinfo {
+		rewrite * /org/api/workspaces/instance
+		reverse_proxy org-api:8080
+	}
+
+	# Sign-up by invitation once the installation has its workspace (org/signup.py): the email step
+	# of Plane's sign-in and sign-up pages goes to org-api first, which passes Plane's answer on and
+	# refuses a new address nobody invited. Everybody who signs in passes this step, so if org-api
+	# does not answer, handle_errors below hands the request to Plane as it came.
+	@emailcheck {
+		method POST
+		path /auth/email-check /auth/email-check/
+	}
+	handle @emailcheck {
+		rewrite * /org/api/signup/email-check
+		reverse_proxy org-api:8080
+	}
+
+	handle_errors {
+		@instancedown expression `{http.request.method} == "GET" && {http.request.orig_uri.path} in ["/api/instances", "/api/instances/"]`
+		handle @instancedown {
+			rewrite * /api/instances/
+			reverse_proxy api:8000
+		}
+		@emailcheckdown expression `{http.request.method} == "POST" && {http.request.orig_uri.path} in ["/auth/email-check", "/auth/email-check/"]`
+		handle @emailcheckdown {
+			rewrite * /auth/email-check/
+			reverse_proxy api:8000
+		}
 	}
 
   redir /spaces /spaces/ permanent

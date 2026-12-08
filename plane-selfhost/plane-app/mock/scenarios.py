@@ -687,6 +687,9 @@ def chart_scenarios(args):
         doc = json.load(open(os.path.join(HERE, filename)))
         if slug not in mine:
             status, data = call("maya", "POST", "/api/workspaces/", {"name": title, "slug": slug, "organization_size": "2-10"})
+            if status == 403 and isinstance(data, dict) and data.get("error_code") == "WORKSPACE_LIMIT_REACHED":
+                R.note("an installation holds one workspace: set MAX_WORKSPACES=3 (or 0, no limit) in plane-app/plane.env "
+                       "and recreate org-api to run this part")
             if not R.check(f"a second workspace exists for it (/{slug})", status in (200, 201), (status, data)):
                 continue
             R.note(f"created the workspace /{slug}; it stays for later runs")

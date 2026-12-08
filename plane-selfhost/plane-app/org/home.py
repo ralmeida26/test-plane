@@ -4,7 +4,7 @@
                                     due today, overdue, tickets I created that wait on others, my clock state,
                                     pinned filters, unread notifications; for a lead also the team queue and who
                                     is in; for HR (a role that may edit the chart) also what waits in the chart
-  GET /org/api/audit/log?area=chart|tickets|shifts|settings&q=&from=&to=&before=&limit=
+  GET /org/api/audit/log?area=chart|tickets|shifts|settings|workspace|project&q=&from=&to=&before=&limit=
                                     the audit log for HR and admins: org-api's own audit rows (custom_audit)
                                     merged with Plane's activity log of the Tasks (TSK) and Attendance (ATT) projects
 """
@@ -137,7 +137,7 @@ def home(ctx):
 
 # --------------------------------------------------------------------------- audit log viewer
 
-AREAS = ("chart", "tickets", "shifts", "settings")
+AREAS = ("chart", "tickets", "shifts", "settings", "workspace", "project")
 PLANE_SQL = """
 SELECT a.id, a.created_at, a.actor_id, a.verb, a.field, a.old_value, a.new_value, a.old_identifier, a.new_identifier,
        a.issue_id, i.sequence_id, i.name
@@ -196,7 +196,7 @@ def audit_log(ctx):
                  ORDER BY at DESC LIMIT %s""", [ctx.ws_id, *([area] if area else []), *args, fetch]).fetchall()
         for r in rows:
             entries.append({"id": r["id"], "at": r["at"], "actor_name": r["actor_name"], "area": r["area"], "action": r["action"],
-                            "summary": r["summary"], "source": "org-api", "key": None, "entity_id": r["entity_id"],
+                            "summary": r["summary"], "source": "plane-settings" if r["area"] in ("workspace", "project") else "org-api", "key": None, "entity_id": r["entity_id"],
                             "before": r["before"], "after": r["after"]})
         names = tasks.names_of(ctx.conn, ctx.ws_id)
         for identifier, of_area in (("TSK", "tickets"), ("ATT", "shifts")):
@@ -229,4 +229,5 @@ def audit_log(ctx):
     entries = entries[:limit]
     return {"entries": entries, "more": more, "next_before": entries[-1]["at"] if more and entries else None,
             "areas": [{"key": "chart", "label": "Org chart"}, {"key": "tickets", "label": "Tickets"},
-                      {"key": "shifts", "label": "Shifts"}, {"key": "settings", "label": "Settings"}]}
+                      {"key": "shifts", "label": "Shifts"}, {"key": "settings", "label": "Settings"},
+                      {"key": "workspace", "label": "Workspace settings"}, {"key": "project", "label": "Project settings"}]}

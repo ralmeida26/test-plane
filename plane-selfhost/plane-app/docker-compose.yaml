@@ -100,6 +100,10 @@ services:
       replicas: ${ADMIN_REPLICAS:-1}
       restart_policy:
         condition: any
+    volumes:
+      # Custom: God mode's index.html plus one script tag (static/god.js, the workspace limit).
+      # Regenerate with web/update-index.sh after every upgrade (asset names change).
+      - ./admin/index.html:/usr/share/caddy/html/god-mode/index.html:ro
     depends_on:
       - api
       - web
@@ -270,6 +274,8 @@ services:
       <<: *db-env
       PLANE_API_URL: http://api:8000
       PORT: "8080"
+      # How many workspaces this installation may hold (org/workspaces.py). 0 = no limit.
+      MAX_WORKSPACES: ${MAX_WORKSPACES:-1}
     deploy:
       replicas: 1
       restart_policy:
