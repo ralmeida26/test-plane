@@ -348,7 +348,8 @@ plane-app/
   static/docs.html     technical documentation module (served at /docs; see "Technical documentation" below)
   static/docs/         PDF exports of it (served at /docs/pdf/) and export-pdf.sh, which regenerates them
   web/index.html       Plane's index.html plus that script tag (mounted into the web container)
-  web/update-index.sh  regenerates web/index.html from the current frontend image
+  web/update-index.sh  regenerates web/index.html from the current frontend image,
+                       and admin/index.html (God mode) from the current admin image
   org/server.py        org-api service: HTTP, sign-in check, one transaction per request
   org/core.py          its route table, request context and lookups on Plane's tables
   org/orgchart.py      the org chart endpoints (/org/api/…)
@@ -412,6 +413,12 @@ back (about 200 checks; a few minutes, because it waits for the scheduler):
 python3 -I plane-app/mock/scenarios.py
 python3 -I plane-app/mock/scenarios.py --only chart,tickets --quick
 ```
+
+An installation holds one workspace (`MAX_WORKSPACES`, read by `org-api`), and
+the chart group creates two more: put `MAX_WORKSPACES=3` (or `0`, no limit) in
+`plane-app/plane.env` and recreate `org-api` before a first run, and take it out
+again afterwards. The seed creates its workspace through the same request, so
+on an installation that already has another workspace it needs the same.
 
 Groups: `chart` (who may edit, the role-map rules, and the same rules on the
 two example companies imported into the workspaces `/scenario-corporate` and

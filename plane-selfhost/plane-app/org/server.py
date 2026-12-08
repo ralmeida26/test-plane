@@ -36,8 +36,10 @@ import notify  # noqa: F401  (registers its routes)
 import orgchart  # noqa: F401  (registers its routes)
 import rules
 import settings  # noqa: F401  (registers its routes)
+import signup  # noqa: F401  (registers its routes)
 import tasks  # noqa: F401  (registers its routes)
 import tickets  # noqa: F401  (registers its routes)
+import workspaces  # noqa: F401  (registers its routes)
 
 PLANE_API_URL = os.environ.get("PLANE_API_URL", "http://api:8000").rstrip("/")
 PORT = int(os.environ.get("PORT", "8080"))

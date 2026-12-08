@@ -1,7 +1,8 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
 // "Org chart" item in Plane's sidebar, and two things on Plane's Members settings page: the disabled
 // role select and row menu (Remove, Leave) of an instance admin, and the "Resend invite" button and the expiry of a pending
-// invitation (plus the reason on the page an expired invitation link opens). Loaded by the one script tag added to Plane's index.html
+// invitation (plus the reason on the page an expired invitation link opens, and on /create-workspace once the installation
+// has its one workspace, and on the sign-in and sign-up pages why an address goes no further than the email step). Loaded by the one script tag added to Plane's index.html
 // (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
 // in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
@@ -488,6 +489,83 @@
       .catch(() => { /* Plane's own message stays */ });
   }
 
+  // ---- Plane's /create-workspace page: why there is no form ----------------------------------
+  // An installation holds one workspace (org/workspaces.py). At the limit Plane's own pages take
+  // their "Create workspace" entries away and this page shows Plane's "disabled" card, whose text
+  // names the instance admin; the notice gives the real reason, from GET /org/api/workspaces/limit.
+  // It goes again when the person leaves the page.
+  const CREATE_WORKSPACE = /^\/create-workspace\/?$/;
+  let limitNotice = null;           // the notice this page put up, or true while the answer is awaited
+  function workspaceLimit() {
+    if (!CREATE_WORKSPACE.test(location.pathname)) {
+      if (limitNotice && limitNotice !== true && shown === limitNotice) { shown.remove(); shown = null; }
+      limitNotice = null;
+      return;
+    }
+    if (limitNotice) return;
+    limitNotice = true;
+    fetch('/org/api/workspaces/limit', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || !d.reached || !d.message || !CREATE_WORKSPACE.test(location.pathname)) return;
+        notice(d.message, false, true);
+        limitNotice = shown;
+      })
+      .catch(() => { /* Plane's own card stays */ });
+  }
+
+  // ---- Plane's sign-in and sign-up pages: why an address goes no further ---------------------
+  // Once the installation has its workspace, an address gets past the email step only when it is
+  // in a workspace or was invited to one (org/signup.py): otherwise POST /auth/email-check/ is
+  // refused with Plane's "sign-up disabled" error code, so Plane's page stays on the email step
+  // and shows its banner, "Sign up disabled. Please contact your administrator.". The reason (not
+  // invited, the invitation expired, not a member, removed) is in the answer's `error`, which
+  // Plane's page drops. This listens to that one request, changing nothing in it, and writes the
+  // reason into Plane's banner in place of its sentence; until the banner is on the page, and if
+  // it never is, the reason shows as a notice at the bottom right. The next answer to an email
+  // step, or leaving the page, ends it.
+  const EMAIL_CHECK = /\/auth\/email-check\/?(\?|$)/;
+  const PLANE_BANNER = /^\s*Sign up disabled\. Please contact your administrator\.\s*$/;
+  let signupReason = null;          // {text, path, notice}: the refusal on screen
+  function endSignupReason() {
+    if (signupReason && signupReason.notice && shown === signupReason.notice) { shown.remove(); shown = null; }
+    signupReason = null;
+  }
+  function emailCheckAnswered(status, text) {
+    let d = null;
+    try { d = JSON.parse(text); } catch (e) { /* not JSON: Plane's page deals with it */ }
+    endSignupReason();
+    if (status !== 400 || !d || !d.reason_code || !d.error) return;
+    notice(d.error, false, true);
+    signupReason = { text: d.error, path: location.pathname, notice: shown };
+    signupBanner();
+  }
+  function signupBanner() {
+    if (!signupReason) return;
+    if (location.pathname !== signupReason.path) { endSignupReason(); return; }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!PLANE_BANNER.test(node.nodeValue)) continue;
+      node.nodeValue = signupReason.text;          // the same text node, so React still owns and removes it
+      if (signupReason.notice && shown === signupReason.notice) { shown.remove(); shown = null; }
+      signupReason.notice = null;
+      return;
+    }
+  }
+  function watchEmailCheck() {
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      if (EMAIL_CHECK.test(String(url))) {
+        this.addEventListener('load', () => {
+          let text = '';
+          try { text = this.responseType === '' || this.responseType === 'text' ? this.responseText : JSON.stringify(this.response); } catch (e) { /* unreadable: no notice */ }
+          emailCheckAnswered(this.status, text);
+        });
+      }
+      return open.apply(this, arguments);
+    };
+  }
+
   function inject() {
     document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
     ensureLauncher();
@@ -495,9 +573,11 @@
     lockRoles();
     resendButtons();
     expiredLink();
+    workspaceLimit();
+    signupBanner();
     if (shown && !shown.isConnected) document.body.appendChild(shown);
   }
   const observer = new MutationObserver(() => inject());
-  const start = () => { showFlash(); inject(); observer.observe(document.body, { childList: true, subtree: true }); };
+  const start = () => { showFlash(); watchEmailCheck(); inject(); observer.observe(document.body, { childList: true, subtree: true }); };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();

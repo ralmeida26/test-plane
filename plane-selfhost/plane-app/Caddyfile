@@ -19,6 +19,16 @@
 		file_server
 	}
 
+	# The script injected into God mode's index.html (see web/update-index.sh): static/god.js, which
+	# takes God mode's "Create workspace" buttons away once the installation has its one workspace.
+	@godscript path /apps/god-mode.js
+	handle @godscript {
+		root * /srv/static
+		rewrite * /god.js
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	# Shared helper and styles of the pages that talk to org-api: static/lib.js, static/lib.css
 	@applib path /apps/lib.js /apps/lib.css
 	handle @applib {
@@ -161,6 +171,64 @@
 	handle @myinvites {
 		rewrite * /org/api/invitations/mine
 		reverse_proxy org-api:8080
+	}
+
+	# One workspace per installation (MAX_WORKSPACES): Plane's two ways of creating a workspace go to
+	# org-api first, which refuses one over the limit and otherwise hands the request on to Plane
+	# (org/workspaces.py). @workspacecreate is any signed-in person, @godworkspacecreate the instance
+	# admin in God mode. @instanceinfo is Plane's public instance information: org-api passes it on
+	# with "workspace creation disabled" set at the limit, which is what makes Plane's own pages take
+	# their "Create workspace" entries away. If org-api does not answer, handle_errors below gives
+	# Plane's own answer instead, so Plane's pages still load.
+	@workspacecreate {
+		method POST
+		path /api/workspaces /api/workspaces/
+	}
+	handle @workspacecreate {
+		rewrite * /org/api/workspaces/create
+		reverse_proxy org-api:8080
+	}
+	@godworkspacecreate {
+		method POST
+		path /api/instances/workspaces /api/instances/workspaces/
+	}
+	handle @godworkspacecreate {
+		rewrite * /org/api/workspaces/create?via=instance
+		reverse_proxy org-api:8080
+	}
+	@instanceinfo {
+		method GET
+		path /api/instances /api/instances/
+	}
+	handle @instanceinfo {
+		rewrite * /org/api/workspaces/instance
+		reverse_proxy org-api:8080
+	}
+
+	# Sign-up by invitation once the installation has its workspace (org/signup.py): the email step
+	# of Plane's sign-in and sign-up pages goes to org-api first, which passes Plane's answer on and
+	# refuses a new address nobody invited. Everybody who signs in passes this step, so if org-api
+	# does not answer, handle_errors below hands the request to Plane as it came.
+	@emailcheck {
+		method POST
+		path /auth/email-check /auth/email-check/
+	}
+	handle @emailcheck {
+		rewrite * /org/api/signup/email-check
+		reverse_proxy org-api:8080
+	}
+
+	handle_errors {
+		@instancedown expression `{http.request.method} == "GET" && {http.request.orig_uri.path} in ["/api/instances", "/api/instances/"]`
+		handle @instancedown {
+			rewrite * /api/instances/
+			reverse_proxy api:8000
+		}
+		@emailcheckdown expression `{http.request.method} == "POST" && {http.request.orig_uri.path} in ["/auth/email-check", "/auth/email-check/"]`
+		handle @emailcheckdown {
+			rewrite * /auth/email-check/
+			reverse_proxy api:8000
+		}
 	}
 
   redir /spaces /spaces/ permanent
