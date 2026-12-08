@@ -1,5 +1,5 @@
-"""Tests for the rule on member roles (members.py): nobody else changes the workspace role of an
-instance admin, and the page is told who they are. Run against the real database, in a throw-away
+"""Tests for members.py: nobody else changes the workspace role of an instance admin, an instance
+admin cannot be removed from a workspace or leave it, and the page is told who they are. Run against the real database, in a throw-away
 workspace with its own users inside a transaction that is rolled back. Plane itself is not called:
 plane.forward is replaced, and what would have been handed on to Plane is looked at instead.
 WorkspaceCase, the fixture, is also used by test_invitations.py."""
@@ -116,6 +116,23 @@ class MemberRoles(WorkspaceCase):
         self.assertEqual((result.code, result.message, result.extra), (400, LOCKED, {"error_code": "INSTANCE_ADMIN_ROLE_LOCKED"}), body)
         forward.assert_not_called()                         # Plane never sees the request
 
+    def call(self, who, method, path, query=None, body=None, cookie="session-id=abc123", plane_says=(204, None)):
+        handler, ctx = self.ctx_for(who, method, path, query or {}, body, cookie)
+        with mock.patch.object(members.plane, "forward", return_value=plane_says) as forward:
+            try:
+                return handler(ctx), forward
+            except ApiError as exc:
+                return exc, forward
+
+    def assert_refused(self, outcome, message, error_code):
+        result, forward = outcome
+        self.assertIsInstance(result, ApiError)
+        self.assertEqual((result.code, result.message, result.extra), (400, message, {"error_code": error_code}))
+        forward.assert_not_called()                         # Plane never sees the request
+
+    def remove(self, who, target, **kw):
+        return self.call(who, "DELETE", "/members/remove", {"member": str(self.rows[target])}, **kw)
+
     def protected(self, who):
         handler, ctx = self.ctx_for(who, "GET", "/members/protected", {})
         return json.loads(dumps(handler(ctx)))["members"]
@@ -175,6 +192,61 @@ class MemberRoles(WorkspaceCase):
         self.assertEqual(result.code, 401)
         forward.assert_not_called()
 
+    # ---- removing ---------------------------------------------------------------------------
+    def test_the_instance_admin_cannot_be_removed_by_another_admin(self):
+        cannot = "This member is the instance admin. The instance admin cannot be removed from a workspace."
+        self.assert_refused(self.remove("admin", "root"), cannot, "INSTANCE_ADMIN_CANNOT_BE_REMOVED")
+        for role in (MEMBER, GUEST):                        # whatever role they hold here
+            self.set_role("root", role)
+            self.assert_refused(self.remove("admin", "root"), cannot, "INSTANCE_ADMIN_CANNOT_BE_REMOVED")
+
+    def test_another_workspace_admin_and_any_other_member_can_be_removed(self):
+        self.user("second")
+        self.join("second", ADMIN)
+        for who, target in (("admin", "second"), ("root", "admin"), ("admin", "member"), ("root", "member")):
+            result, forward = self.remove(who, target)
+            self.assertEqual(result, (204, None), (who, target))            # Plane's answer, unchanged
+            forward.assert_called_once_with("plane.test", "DELETE", f"/api/workspaces/{self.ws['slug']}/members/{self.rows[target]}/",
+                                            None, {"Cookie": "session-id=abc123"})
+
+    def test_removing_oneself_and_a_former_instance_admin_are_plane_s_business(self):
+        result, forward = self.remove("root", "root")       # Plane answers "You cannot remove yourself ... Please use leave workspace"
+        self.assertEqual((result, forward.call_count), ((204, None), 1))
+        self.user("former")
+        self.join("former", ADMIN)
+        self.instance_admin("former", deleted="now()")
+        result, forward = self.remove("admin", "former")
+        self.assertEqual((result, forward.call_count), ((204, None), 1))
+
+    def test_removing_needs_a_member_id_and_a_session(self):
+        result, forward = self.call("admin", "DELETE", "/members/remove", {"member": "leave"})
+        self.assertEqual((result.code, forward.call_count), (400, 0))
+        result, forward = self.remove("admin", "member", cookie="csrftoken=x")
+        self.assertEqual((result.code, forward.call_count), (401, 0))
+
+    # ---- leaving ----------------------------------------------------------------------------
+    def test_the_instance_admin_cannot_leave(self):
+        cannot = "You are the instance admin. The instance admin cannot leave a workspace."
+        self.assert_refused(self.call("root", "POST", "/members/leave"), cannot, "INSTANCE_ADMIN_CANNOT_LEAVE")
+        self.set_role("root", GUEST)                        # whatever role they hold here
+        self.assert_refused(self.call("root", "POST", "/members/leave"), cannot, "INSTANCE_ADMIN_CANNOT_LEAVE")
+
+    def test_another_workspace_admin_and_any_other_member_can_leave(self):
+        for who in ("admin", "member"):
+            result, forward = self.call(who, "POST", "/members/leave")
+            self.assertEqual(result, (204, None), who)      # or Plane's refusal: the only admin of the workspace or of a project
+            forward.assert_called_once_with("plane.test", "POST", f"/api/workspaces/{self.ws['slug']}/members/leave/",
+                                            None, {"Cookie": "session-id=abc123"})
+
+    def test_a_former_instance_admin_can_leave_and_leaving_needs_a_session(self):
+        self.user("former")
+        self.join("former", ADMIN)
+        self.instance_admin("former", deleted="now()")
+        result, forward = self.call("former", "POST", "/members/leave")
+        self.assertEqual((result, forward.call_count), ((204, None), 1))
+        result, forward = self.call("admin", "POST", "/members/leave", cookie=None)
+        self.assertEqual((result.code, forward.call_count), (401, 0))
+
     # ---- who the page disables -------------------------------------------------------------
     def test_an_admin_is_told_who_the_instance_admins_are(self):
         expected = [{"member_id": str(self.rows["root"]), "user_id": str(self.users["root"])}]
@@ -183,8 +255,13 @@ class MemberRoles(WorkspaceCase):
         self.set_role("root", GUEST)                        # whatever role they have here
         self.assertEqual(self.protected("admin"), expected)
 
-    def test_someone_who_is_not_an_admin_is_told_nothing(self):
-        self.assertEqual(self.protected("member"), [])
+    def test_someone_who_is_not_an_admin_is_told_about_themselves_only(self):
+        self.assertEqual(self.protected("member"), [])      # sees no role selects and no menu on other rows
+        self.user("second")
+        self.join("second", GUEST)
+        self.instance_admin("second")                       # an instance admin who is a guest of this workspace
+        self.assertEqual(self.protected("second"), [{"member_id": str(self.rows["second"]), "user_id": str(self.users["second"])}])
+        self.assertEqual(len(self.protected("admin")), 2)
 
     def test_only_active_members_of_this_workspace_who_are_still_instance_admins(self):
         for name, active, deleted in (("gone", False, "NULL"), ("former", True, "now()")):

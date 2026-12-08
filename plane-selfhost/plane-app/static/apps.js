@@ -1,6 +1,6 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
 // "Org chart" item in Plane's sidebar, and two things on Plane's Members settings page: the disabled
-// role select of an instance admin, and the "Resend invite" button and the expiry of a pending
+// role select and row menu (Remove, Leave) of an instance admin, and the "Resend invite" button and the expiry of a pending
 // invitation (plus the reason on the page an expired invitation link opens). Loaded by the one script tag added to Plane's index.html
 // (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
@@ -278,19 +278,22 @@
     if (ours.nextElementSibling !== anchor) container.insertBefore(ours, anchor);
   }
 
-  // ---- the instance admin's role on Plane's Members settings page ---------------------
-  // Nobody else changes the workspace role of an instance admin: org-api refuses the request
-  // (org/members.py). So that no admin is offered a choice that is then refused, the role select of
-  // such a member is always disabled on /<slug>/settings/members/. org-api says who they are
-  // (GET /org/api/members/protected). A member's row is the <tr> that holds the link to their
-  // profile (/<slug>/profile/<user id>); the role select is the element in it with
-  // aria-haspopup="listbox".
+  // ---- the instance admin on Plane's Members settings page -----------------------------
+  // Nobody else changes the workspace role of an instance admin, an instance admin cannot be removed
+  // from a workspace and cannot leave it: org-api refuses the three requests (org/members.py). So
+  // that nobody is offered a choice that is then refused, on /<slug>/settings/members/ the role
+  // select of such a member is always disabled and the row menu (the three dots Plane shows on
+  // hover; its one item is "Remove", or "Leave" on the viewer's own row) is not shown at all. org-api says who they are (GET /org/api/members/protected). A
+  // member's row is the <tr> that holds the link to their profile (/<slug>/profile/<user id>); the
+  // role select is the element in it with aria-haspopup="listbox", the row menu's button the one
+  // with aria-haspopup="menu".
   const MEMBERS_PAGE = /^\/([^/]+)\/settings\/members\/?$/;
   const ROLE_LOCK = 'data-instance-admin-role';
   const ROLE_LOCK_TITLE = "The instance admin's role cannot be changed";
+  const MENU_LOCK = 'data-instance-admin-actions';
   let lockedFor = null;             // the workspace slug the list below was read for
-  let lockedUsers = [];             // user ids whose role select is disabled
-  let lockedSelects = new Set();    // the selects disabled so far
+  let lockedUsers = [];             // user ids whose role select and row menu are disabled
+  let lockedSelects = new Map();    // the controls disabled so far -> the element carrying their tooltip
   function loadLockedUsers(slug) {
     lockedFor = slug;
     fetch('/org/api/members/protected?workspace=' + encodeURIComponent(slug), { credentials: 'same-origin' })
@@ -307,29 +310,36 @@
     if (!page) { lockedFor = null; lockedUsers = []; }
     else if (lockedFor !== page[1]) { lockedUsers = []; loadLockedUsers(page[1]); }
     if (!lockedUsers.length && !lockedSelects.size) return;   // nothing to disable, nothing to undo: every other page
-    const keep = new Set();
+    const keep = new Map();                                    // disabled control -> the element that carries its tooltip
     for (const id of lockedUsers) {
       for (const link of document.querySelectorAll('a[href*="/profile/' + id + '"]')) {
         const row = link.closest('tr');
-        const select = row && row.querySelector('[aria-haspopup="listbox"]');
-        if (!select) continue;       // their own row, or a viewer who is not an admin: Plane shows plain text
-        keep.add(select);
-        if (select.hasAttribute(ROLE_LOCK)) continue;
-        select.setAttribute(ROLE_LOCK, '');
-        select.setAttribute('inert', '');
-        select.setAttribute('aria-disabled', 'true');
-        select.setAttribute('data-disabled', '');
-        if ('disabled' in select) select.disabled = true;
-        const cell = select.closest('td');
-        if (cell) cell.title = ROLE_LOCK_TITLE;
+        if (!row) continue;
+        // The role select (not on their own row, nor for a viewer who is not an admin: Plane shows plain
+        // text there) and the row menu, whose one item is "Remove", or "Leave" on the viewer's own row.
+        for (const [control, mark] of [
+          [row.querySelector('[aria-haspopup="listbox"]'), ROLE_LOCK],
+          [row.querySelector('[aria-haspopup="menu"]') || (link.closest('td') || row).querySelector('button'), MENU_LOCK]]) {
+          if (!control) continue;
+          const holder = mark === ROLE_LOCK ? control.closest('td') : null;
+          keep.set(control, holder);
+          if (control.hasAttribute(mark)) continue;
+          control.setAttribute(mark, '');
+          control.setAttribute('inert', '');
+          control.setAttribute('aria-disabled', 'true');
+          control.setAttribute('data-disabled', '');
+          if ('disabled' in control) control.disabled = true;
+          if (holder) holder.title = ROLE_LOCK_TITLE;
+          if (mark === MENU_LOCK) control.style.setProperty('display', 'none', 'important');   // nothing appears on hover
+        }
       }
     }
-    for (const select of lockedSelects) {     // no longer an instance admin's select here (the page was left, the row re-rendered)
-      if (keep.has(select)) continue;
-      for (const name of [ROLE_LOCK, 'inert', 'aria-disabled', 'data-disabled']) select.removeAttribute(name);
-      if ('disabled' in select) select.disabled = false;
-      const cell = select.closest('td');
-      if (cell && cell.title === ROLE_LOCK_TITLE) cell.removeAttribute('title');
+    for (const [control, holder] of lockedSelects) {   // no longer an instance admin's control here (the page was left, the row re-rendered)
+      if (keep.has(control)) continue;
+      if (control.hasAttribute(MENU_LOCK)) control.style.removeProperty('display');
+      for (const name of [ROLE_LOCK, MENU_LOCK, 'inert', 'aria-disabled', 'data-disabled']) control.removeAttribute(name);
+      if ('disabled' in control) control.disabled = false;
+      if (holder && holder.title === ROLE_LOCK_TITLE) holder.removeAttribute('title');
     }
     lockedSelects = keep;
   }

@@ -114,15 +114,32 @@
 		file_server
 	}
 
-	# Member roles: Plane's request that changes a workspace member's role goes to org-api first, which
-	# refuses to change the role of an instance admin and otherwise hands the request on to Plane
-	# (org/members.py). Reading and removing a member (GET, DELETE on the same path) stay Plane's.
+	# The instance admin's place in a workspace: Plane's three requests that change a member's role,
+	# remove a member and leave the workspace go to org-api first, which refuses them for an instance
+	# admin and otherwise hands the request on to Plane (org/members.py). Reading a member (GET on the
+	# same path) stays Plane's.
 	@memberrole {
 		method PATCH
 		path_regexp memberrole ^/api/workspaces/([^/]+)/members/([^/]+)/?$
 	}
 	handle @memberrole {
 		rewrite * /org/api/members/role?workspace={re.memberrole.1}&member={re.memberrole.2}
+		reverse_proxy org-api:8080
+	}
+	@memberremove {
+		method DELETE
+		path_regexp memberremove ^/api/workspaces/([^/]+)/members/([^/]+)/?$
+	}
+	handle @memberremove {
+		rewrite * /org/api/members/remove?workspace={re.memberremove.1}&member={re.memberremove.2}
+		reverse_proxy org-api:8080
+	}
+	@memberleave {
+		method POST
+		path_regexp memberleave ^/api/workspaces/([^/]+)/members/leave/?$
+	}
+	handle @memberleave {
+		rewrite * /org/api/members/leave?workspace={re.memberleave.1}
 		reverse_proxy org-api:8080
 	}
 
