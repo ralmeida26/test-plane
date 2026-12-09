@@ -1,5 +1,6 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
-// "Org chart" item in Plane's sidebar, and two things on Plane's Members settings page: the disabled
+// "Org chart" and "Dashboard" items in Plane's sidebar, work item templates ("Templates" in a project's settings, and a
+// template picker with the template's fields in Plane's "Create new work item" form), and two things on Plane's Members settings page: the disabled
 // role select and row menu (Remove, Leave) of an instance admin, and the "Resend invite" button and the expiry of a pending
 // invitation (plus the reason on the page an expired invitation link opens, and on /create-workspace once the installation
 // has its one workspace, and on the sign-in and sign-up pages why an address goes no further than the email step). Loaded by the one script tag added to Plane's index.html
@@ -17,6 +18,8 @@
       icon: '<rect x="5.5" y="1.5" width="5" height="3.5" rx="1"/><rect x="1" y="11" width="5" height="3.5" rx="1"/><rect x="10" y="11" width="5" height="3.5" rx="1"/><path d="M8 5v3M3.5 11V8h9v3"/>' },
     { id: 'tasks', label: 'Tasks', hint: 'Your work, your team\'s queue, claims and tickets', url: '/tasks', color: '#3f76ff',
       icon: '<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 6.25l1.25 1.25L8.5 5.25M5 10.5h6M10 6.5h1"/>' },
+    { id: 'dashboard', label: 'Dashboard', hint: 'Work items across your projects: totals, trends and workload', url: '/dashboard', color: '#c2255c',
+      icon: '<rect x="1.75" y="1.75" width="5.5" height="5.5" rx="1"/><rect x="8.75" y="1.75" width="5.5" height="3.5" rx="1"/><rect x="8.75" y="6.75" width="5.5" height="7.5" rx="1"/><rect x="1.75" y="8.75" width="5.5" height="5.5" rx="1"/>' },
     { id: 'clock', label: 'Clock in / out', hint: 'Start and end your shift', url: '/clock', color: '#2a78d6',
       icon: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.5V8l2.5 1.5"/>' },
     { id: 'attendance', label: 'Attendance', hint: 'Who has not clocked in or out for too long', url: '/blank', color: '#0f8b8d',
@@ -36,7 +39,7 @@
   const GRID_ICON = svg('<circle cx="3" cy="3" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="3" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="3" r="1.4" fill="currentColor" stroke="none"/>'
     + '<circle cx="3" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="8" r="1.4" fill="currentColor" stroke="none"/>'
     + '<circle cx="3" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="8" cy="13" r="1.4" fill="currentColor" stroke="none"/><circle cx="13" cy="13" r="1.4" fill="currentColor" stroke="none"/>', 16);
-  const MARK = 'data-custom-org-chart';      // our sidebar item
+  const MARK = 'data-custom-org-chart';      // our sidebar items (the value is the app's id: org, dashboard)
   const PANEL = 'data-custom-app-panel';     // the panel holding the app iframe
   const LAUNCH = 'data-custom-app-launcher'; // the 9-dot button
   const POP = 'data-custom-app-popover';     // the launcher popover
@@ -132,11 +135,10 @@
     savedTitle = shownTitle = null;
     markActive(null);
   }
-  function sync() { const app = appFromHash(); if (app) mount(app); else unmount(); }
+  function sync() { const app = appFromHash(); if (app) mount(app); else unmount(); syncTemplates(); }
   function markActive(app) {
-    const on = !!app && app.id === 'org';
     document.querySelectorAll('a[' + MARK + ']').forEach((a) => {
-      if (on) { a.setAttribute('aria-current', 'page'); a.style.fontWeight = '600'; }
+      if (app && a.getAttribute(MARK) === app.id) { a.setAttribute('aria-current', 'page'); a.style.fontWeight = '600'; }
       else { a.removeAttribute('aria-current'); a.style.fontWeight = ''; }
     });
   }
@@ -237,20 +239,22 @@
     const first = grid.querySelector('a'); if (first) first.focus();
   }
 
-  // ---- the "Org chart" sidebar item -----------------------------------------------
-  function buildItem(drafts) {
+  // ---- the "Org chart" and "Dashboard" sidebar items --------------------------------
+  // Each is a clone of Plane's Drafts item, marked with MARK = the app's id, in this order before Drafts.
+  const SIDEBAR = ['org', 'dashboard'].map((id) => APPS.find((a) => a.id === id));
+  function buildItem(drafts, app) {
     const item = drafts.cloneNode(true);
-    item.setAttribute('href', location.pathname + hashFor(APPS[0]));
-    item.setAttribute(MARK, '1');
+    item.setAttribute('href', location.pathname + hashFor(app));
+    item.setAttribute(MARK, app.id);
     item.removeAttribute('aria-current');
-    item.title = APPS[0].label;
+    item.title = app.label;
     const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
     let node, done = false;
-    while ((node = walker.nextNode())) { if (!done && node.nodeValue.trim() === 'Drafts') { node.nodeValue = APPS[0].label; done = true; } }
-    if (!done) { const span = item.querySelector('span:not(:has(svg))'); if (span) span.textContent = APPS[0].label; }
+    while ((node = walker.nextNode())) { if (!done && node.nodeValue.trim() === 'Drafts') { node.nodeValue = app.label; done = true; } }
+    if (!done) { const span = item.querySelector('span:not(:has(svg))'); if (span) span.textContent = app.label; }
     const old = item.querySelector('svg');
     if (old) {
-      const tpl = document.createElement('template'); tpl.innerHTML = svg(APPS[0].icon, 16);
+      const tpl = document.createElement('template'); tpl.innerHTML = svg(app.icon, 16);
       const icon = tpl.content.firstElementChild;
       if (old.getAttribute('class')) icon.setAttribute('class', old.getAttribute('class'));
       if (old.getAttribute('width')) icon.setAttribute('width', old.getAttribute('width'));
@@ -258,25 +262,29 @@
       old.replaceWith(icon);
     }
     item.className = (item.className || '').split(/\s+/).filter((c) => !/active|selected|current/i.test(c)).join(' ');
-    item.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); open(APPS[0]); }, true);
-    if (appFromHash() === APPS[0]) { item.setAttribute('aria-current', 'page'); item.style.fontWeight = '600'; }
+    item.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); open(app); }, true);
+    if (appFromHash() === app) { item.setAttribute('aria-current', 'page'); item.style.fontWeight = '600'; }
     return item;
   }
-  // Plane renders more than one sidebar (narrow and wide); give each one the item, directly
-  // before Drafts, and move it back there if React re-renders the list around it.
+  // Plane renders more than one sidebar (narrow and wide); give each one the items, directly
+  // before Drafts, and move them back there if React re-renders the list around them. Placed from
+  // the last one back, each before the next, so a list already in order is left untouched.
   function ensureFor(drafts) {
     const wrapper = drafts.parentElement;
     if (!wrapper) return;
     const single = wrapper.children.length === 1 && !!wrapper.parentElement;
     const container = single ? wrapper.parentElement : wrapper;
-    const anchor = single ? wrapper : drafts;
-    let ours = [...container.children].find((c) => c.hasAttribute(MARK));
-    if (!ours) {
-      const item = buildItem(drafts);
-      if (single) { ours = wrapper.cloneNode(false); ours.setAttribute(MARK, '1'); ours.appendChild(item); }
-      else ours = item;
+    let next = single ? wrapper : drafts;
+    for (const app of [...SIDEBAR].reverse()) {
+      let ours = [...container.children].find((c) => c.getAttribute(MARK) === app.id);
+      if (!ours) {
+        const item = buildItem(drafts, app);
+        if (single) { ours = wrapper.cloneNode(false); ours.setAttribute(MARK, app.id); ours.appendChild(item); }
+        else ours = item;
+      }
+      if (ours.nextElementSibling !== next) container.insertBefore(ours, next);
+      next = ours;
     }
-    if (ours.nextElementSibling !== anchor) container.insertBefore(ours, anchor);
   }
 
   // ---- the instance admin on Plane's Members settings page -----------------------------
@@ -567,6 +575,467 @@
     };
   }
 
+  // ---- Work item templates: "Templates" in Plane's project settings ---------------------------
+  // Plane Community Edition has no work item templates. org-api keeps them (org/templates.py) and
+  // static/worktemplates.html manages them. This adds "Templates" to the "Work structure" group of a
+  // project's settings menu (a clone of Plane's Estimates item, placed after the group's last item)
+  // and, while the address ends in #templates, shows that page over the settings page area, the way an
+  // app opens over a page. Plane has no route for it (a path Plane does not know is a full-page 404),
+  // so the item keeps the settings page that is open and only adds the hash. While it is open the item
+  // is the menu's current page (aria-current, which is what Plane's menu styles) and Plane's own
+  // current item loses that mark; it gets it back when Templates closes on the same page.
+  const PROJECT_SETTINGS = /^\/([^/]+)\/settings\/projects\/([0-9a-fA-F-]{36})(?:\/|$)/;
+  const TPL_ITEM = 'data-custom-templates-item';
+  const TPL_PANEL = 'data-custom-templates-panel';
+  const TPL_HASH = '#templates';
+  const TPL_ICON = '<rect x="2.25" y="1.75" width="11.5" height="12.5" rx="1.5"/><path d="M5 5.25h6M5 8h6M5 10.75h3.5"/>';
+  let tplTaken = null;              // {a, path}: Plane's current menu link while Templates is open
+  const settingsProject = () => { const m = PROJECT_SETTINGS.exec(location.pathname); return m ? { slug: m[1], project: m[2] } : null; };
+  function templatesItem() {
+    if (!settingsProject()) { document.querySelectorAll('[' + TPL_ITEM + ']').forEach((n) => n.remove()); return; }
+    const anchor = ['estimates', 'labels', 'states'].map((k) => document.querySelector('[role="toolbar"] a[href$="/' + k + '/"]')).find(Boolean);
+    const proto = anchor && anchor.parentElement;
+    const toolbar = proto && proto.parentElement;
+    if (!toolbar || toolbar.getAttribute('role') !== 'toolbar') return;
+    let item = toolbar.querySelector(':scope > [' + TPL_ITEM + ']');
+    if (!item) {
+      document.querySelectorAll('[' + TPL_ITEM + ']').forEach((n) => n.remove());
+      item = proto.cloneNode(true);
+      item.setAttribute(TPL_ITEM, '1');
+      const a = item.querySelector('a');
+      a.removeAttribute('aria-current');
+      a.setAttribute('tabindex', '0');
+      const walker = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeValue.trim()) { node.nodeValue = 'Templates'; break; }
+      const old = a.querySelector('svg');
+      if (old) {
+        const tpl = document.createElement('template'); tpl.innerHTML = svg(TPL_ICON, 16);
+        const icon = tpl.content.firstElementChild;
+        for (const k of ['class', 'width', 'height']) if (old.getAttribute(k)) icon.setAttribute(k, old.getAttribute(k));
+        old.replaceWith(icon);
+      }
+      a.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (location.hash !== TPL_HASH) history.pushState(null, '', location.pathname + location.search + TPL_HASH);
+        syncTemplates();
+      }, true);
+    }
+    if (toolbar.lastElementChild !== item) toolbar.appendChild(item);
+    const link = item.querySelector('a'), href = location.pathname + TPL_HASH;
+    if (link.getAttribute('href') !== href) link.setAttribute('href', href);
+  }
+  // Plane's settings layout: the menu column and, to its right, the page area.
+  function settingsArea(from) {
+    for (let n = from; n && n.parentElement && n !== document.body; n = n.parentElement) {
+      const r = n.getBoundingClientRect();
+      const area = [...n.parentElement.children].find((c) => {
+        if (c === n || c.hasAttribute(TPL_PANEL)) return false;
+        const s = c.getBoundingClientRect();
+        return s.left >= r.right - 4 && s.width > 300 && s.height > 200;
+      });
+      if (area) return area;
+    }
+    return null;
+  }
+  function syncTemplates() {
+    const here = settingsProject();
+    if (!here || location.hash !== TPL_HASH) {
+      document.querySelectorAll('[' + TPL_PANEL + ']').forEach((p) => p.remove());
+      const ours = document.querySelector('[' + TPL_ITEM + '] a');
+      if (ours) ours.removeAttribute('aria-current');
+      if (tplTaken) { if (tplTaken.a.isConnected && tplTaken.path === location.pathname) tplTaken.a.setAttribute('aria-current', 'page'); tplTaken = null; }
+      return;
+    }
+    const item = document.querySelector('[' + TPL_ITEM + ']');
+    const host = item && settingsArea(item.parentElement);
+    if (!host) return;
+    let panel = host.querySelector(':scope > [' + TPL_PANEL + ']');
+    if (!panel) {
+      document.querySelectorAll('[' + TPL_PANEL + ']').forEach((p) => p.remove());
+      panel = document.createElement('div');
+      panel.setAttribute(TPL_PANEL, '1');
+      const canvas = getComputedStyle(host).backgroundColor;
+      panel.style.cssText = 'position:absolute;inset:0;z-index:30;background:' + (canvas && canvas !== 'rgba(0, 0, 0, 0)' ? canvas : 'var(--color-background-100, #fff)') + ';';
+      const frame = document.createElement('iframe');
+      frame.title = 'Templates';
+      frame.style.cssText = 'display:block;width:100%;height:100%;border:0;';
+      panel.appendChild(frame);
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(panel);
+    }
+    const p = new URLSearchParams({ embed: '1', workspace: here.slug, project: here.project });
+    const t = theme(); if (t) p.set('theme', t);
+    const src = '/templates?' + p.toString();
+    if (panel.firstElementChild.getAttribute('src') !== src) panel.firstElementChild.setAttribute('src', src);
+    const ours = item.querySelector('a');
+    if (ours.getAttribute('aria-current') !== 'page') ours.setAttribute('aria-current', 'page');
+    document.querySelectorAll('[role="toolbar"] a[aria-current="page"]').forEach((a) => {
+      if (a === ours) return;
+      a.removeAttribute('aria-current');
+      tplTaken = { a, path: location.pathname };
+    });
+  }
+
+  // ---- Work item templates in Plane's "Create new work item" form ------------------------------
+  // When the project has templates, a "Template" row goes into Plane's create form, between the title
+  // and the description: a picker (the project's default template already chosen) and the template's
+  // fields, required ones marked *. Choosing a template fills the form as a person would: the title,
+  // the description, the state, the priority, the labels and the assignees. It goes through Plane's own
+  // form (react-hook-form): each property of the form is a Controller named after Plane's field (name,
+  // description_html, state_id, priority, label_ids, assignee_ids), found in React's tree under the
+  // <form>, and the value is handed to the control that Controller renders, as a pick in its dropdown
+  // would. The description is Plane's editor (Tiptap, reachable from its DOM node). While the fields are
+  // typed, their values are kept at the top of the description, "Template: <name>" and one
+  // "Label: value" line per field, so whatever saves the form saves them. Save is held back, with the
+  // reason under the field, while a required field is empty (a draft may be saved without them). On an
+  // automatic pick (the default template, and again after "Create more"), a property the person
+  // already set is left alone; a pick in the picker sets every property the template sets. A template
+  // with an assignee rule ("only the holder of a role of the org chart", from org-api) assigns that
+  // holder, and Save is held back while the work item has no assignee (when one is required) or
+  // somebody else assigned. The same rules are checked by org-api for every new work item
+  // (org/templates.py), so a quick add or an API call without the fields or with the wrong assignee is
+  // refused too; the forms that create a work item elsewhere (Plane's update form, a draft's) are left
+  // as they are.
+  const TPL_BAR = 'data-custom-template-bar';
+  const TPL_REFUSED = 'TEMPLATE_FIELDS_REQUIRED';
+  const tplForms = new WeakMap();   // Plane's <form> -> what this script knows about it
+  const tplCache = new Map();       // "<slug>/<project id>" -> {at, promise}: the project's templates, 30 s
+  function templatesFor(slug, project) {
+    const key = slug + '/' + project, hit = tplCache.get(key);
+    if (hit && Date.now() - hit.at < 30000) return hit.promise;
+    const promise = fetch('/org/api/templates?' + new URLSearchParams({ workspace: slug, project }), { credentials: 'same-origin' })
+      .then((r) => r.json().catch(() => ({})).then((d) => (r.ok ? d : { templates: [], error: (d && d.error) || 'HTTP ' + r.status })))
+      .catch((e) => ({ templates: [], error: String(e) }));
+    tplCache.set(key, { at: Date.now(), promise });
+    return promise;
+  }
+  // React keeps two copies of each component (the one on screen and the one being prepared); the one
+  // on screen has the props React last gave the DOM node.
+  function currentFiber(node) {
+    const keys = Object.keys(node);
+    const fk = keys.find((k) => k.startsWith('__reactFiber$')), pk = keys.find((k) => k.startsWith('__reactProps$'));
+    const f = fk ? node[fk] : null;
+    if (!f) return null;
+    return f.alternate && pk && f.memoizedProps !== node[pk] && f.alternate.memoizedProps === node[pk] ? f.alternate : f;
+  }
+  const isController = (p) => p && typeof p === 'object' && typeof p.name === 'string' && p.control && typeof p.render === 'function';
+  function controllers(form) {
+    const out = {}, root = currentFiber(form);
+    const stack = root ? [root.child] : [];
+    for (let i = 0; stack.length && i < 50000; i++) {
+      const n = stack.pop(); if (!n) continue;
+      if (isController(n.memoizedProps) && !(n.memoizedProps.name in out)) out[n.memoizedProps.name] = n;
+      stack.push(n.sibling, n.child);
+    }
+    return out;
+  }
+  // Plane's work item form is the component above the <form> that takes onSubmit and the "Create more"
+  // switch; its `data` has an id when it updates a work item, and `isDraft` when it makes a draft.
+  function formMeta(form) {
+    for (let n = currentFiber(form), i = 0; n && i < 60; n = n.return, i++) {
+      const p = n.memoizedProps;
+      if (p && typeof p === 'object' && 'onCreateMoreToggleChange' in p && 'onSubmit' in p) return { update: !!(p.data && p.data.id), draft: !!p.isDraft };
+    }
+    return null;
+  }
+  function setField(form, name, value) {
+    const c = controllers(form)[name];
+    const queue = c ? [c.child] : [];
+    for (let i = 0; queue.length && i < 3000; i++) {
+      const n = queue.shift(); if (!n) continue;
+      const p = n.memoizedProps;
+      if (p && typeof p === 'object' && typeof p.onChange === 'function') { p.onChange(value); return true; }
+      queue.push(n.child, n.sibling);
+    }
+    return false;
+  }
+  const editorOf = (form) => { const pm = form.querySelector('#issue-modal-editor .ProseMirror') || form.querySelector('.ProseMirror'); return pm && pm.editor ? pm.editor : null; };
+  const escHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const inert = () => document.implementation.createHTMLDocument('').body;   // parses HTML without loading anything
+  const textOf = (html) => { const b = inert(); b.innerHTML = html || ''; return b.textContent.replace(/ /g, ' ').trim(); };
+  const sameText = (a, b) => textOf(a).replace(/\s+/g, ' ') === textOf(b).replace(/\s+/g, ' ');
+  function blockHtml(t, values) {
+    return '<p><strong>Template:</strong> ' + escHtml(t.name) + '</p>'
+      + t.fields.map((f) => '<p><strong>' + escHtml(f.label) + ':</strong> ' + escHtml((values[f.key] || '').trim()) + '</p>').join('');
+  }
+  // The description without the lines at its top that are "Template:" or one of these labels.
+  function withoutBlock(html, labels) {
+    const box = inert(); box.innerHTML = html || '';
+    const known = new Set(['template', ...labels.map((l) => l.toLowerCase())]);
+    while (box.firstElementChild && box.firstElementChild.tagName === 'P') {
+      const text = box.firstElementChild.textContent.replace(/ /g, ' '), i = text.indexOf(':');
+      if (i < 0 || !known.has(text.slice(0, i).trim().toLowerCase())) break;
+      box.firstElementChild.remove();
+    }
+    return box.innerHTML;
+  }
+  function titleFor(t, values) {
+    return (t.title || '').replace(/\{([^{}]+)\}/g, (m, label) => {
+      const f = t.fields.find((x) => x.label.toLowerCase() === label.trim().toLowerCase());
+      const v = f && (values[f.key] || '').trim();
+      return v || m;
+    });
+  }
+  function retitle(form, st) {
+    const cur = (st.control._formValues || {}).name || '';
+    if (cur && cur !== st.autoTitle) return;          // the person wrote a title of their own
+    const next = st.template && st.template.title ? titleFor(st.template, st.values).slice(0, 255) : '';
+    if (next !== cur) setField(form, 'name', { target: { value: next } });
+    st.autoTitle = next || null;
+  }
+  // Writes the template's lines at the top of the description (the previous template's lines are taken away first).
+  function rewriteDescription(form, st, oldLabels, body) {
+    const ed = editorOf(form);
+    if (!ed) return;
+    const t = st.template;
+    const rest = body !== undefined ? body : withoutBlock(ed.getHTML(), oldLabels || (t ? t.fields.map((f) => f.label) : []));
+    const html = (t ? blockHtml(t, st.values) : '') + rest;
+    ed.commands.setContent(textOf(html) ? html : '<p></p>', { emitUpdate: true });
+  }
+  function applyTemplate(form, st, t, picked) {
+    const prev = st.template, v = st.control._formValues || {}, ed = editorOf(form);
+    const carry = {};                                  // a value typed for a field of the same name is kept
+    if (prev) for (const f of prev.fields) if ((st.values[f.key] || '').trim()) carry[f.label.toLowerCase()] = st.values[f.key];
+    st.values = {};
+    if (t) for (const f of t.fields) if (carry[f.label.toLowerCase()]) st.values[f.key] = carry[f.label.toLowerCase()];
+    let body = ed ? withoutBlock(ed.getHTML(), prev ? prev.fields.map((f) => f.label) : []) : '';
+    const untouched = !textOf(body) || (prev && prev.description_html && sameText(body, prev.description_html));
+    if (untouched) body = t && t.description_html ? t.description_html : '';
+    st.template = t;
+    rewriteDescription(form, st, null, body);
+    retitle(form, st);
+    if (t) {
+      // Only what the project still has: a state, label or member removed in Plane after the template was saved is skipped.
+      const o = st.data.options || {}, has = (list, id) => (list || []).some((x) => x.id === id);
+      const def = (o.states || []).find((s) => s.is_default);
+      const state = has(o.states, t.state_id) ? t.state_id : null;
+      const labels = t.label_ids.filter((id) => has(o.labels, id)), people = t.assignee_ids.filter((id) => has(o.people, id));
+      if (state && (picked || !v.state_id || (def && v.state_id === def.id))) setField(form, 'state_id', state);
+      if (t.priority && (picked || !v.priority || v.priority === 'none')) setField(form, 'priority', t.priority);
+      if (labels.length && (picked || !(v.label_ids || []).length)) setField(form, 'label_ids', labels);
+      if (people.length && (picked || !(v.assignee_ids || []).length)) setField(form, 'assignee_ids', people);
+      if (t.assignee_allowed) {        // only the holder of a role: assign them, unless the assignees already fit
+        const now = (st.control._formValues || {}).assignee_ids || [], ok = t.assignee_allowed;
+        const fits = now.length && now.every((id) => ok.includes(id));
+        if (picked || !fits) setField(form, 'assignee_ids', ok.length === 1 ? [ok[0]] : now.filter((id) => ok.includes(id)));
+      }
+    }
+    renderBar(form, st);
+  }
+  // The template's assignee rule in words: "the Head of Claims (Leon)", from the roles org-api resolved.
+  const ASSIGNEE = { key: '__assignee', label: 'Assignee' };
+  function assigneeText(t) {
+    const roles = t.assignee_roles || [];
+    if (!roles.length) return 'the holder of a role that is no longer in the org chart';
+    return roles.map((r) => {
+      const ok = r.holders.filter((h) => h.in_project).map((h) => h.name);
+      return 'the ' + r.name + ' (' + (ok.length ? ok.join(' or ') : 'nobody who can be assigned in this project holds it today') + ')';
+    }).join(' or ');
+  }
+  function problems(st) {
+    const out = [];
+    const t = st.template;
+    if (t && (t.assignee_required || t.assignee_allowed)) {
+      const now = (st.control._formValues || {}).assignee_ids || [];
+      if (!now.length) { if (t.assignee_required) out.push([ASSIGNEE, t.assignee_allowed ? 'Required: ' + assigneeText(t) : 'Required']); }
+      else if (t.assignee_allowed && now.some((id) => !t.assignee_allowed.includes(id))) out.push([ASSIGNEE, 'Only ' + assigneeText(t) + ' may be assigned']);
+    }
+    for (const f of st.template ? st.template.fields : []) {
+      const v = (st.values[f.key] || '').trim();
+      if (!v) { if (f.required) out.push([f, 'Required']); continue; }
+      if (f.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) out.push([f, 'A number is needed']);
+      else if (f.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) out.push([f, 'A date is needed']);
+      else if (f.type === 'choice' && !f.options.includes(v)) out.push([f, 'Pick one of the options']);
+    }
+    return out;
+  }
+  function renderBar(form, st) {
+    const templates = (st.data && st.data.templates) || [];
+    if (!templates.length) { if (st.bar) st.bar.remove(); return; }
+    const bar = st.bar || (st.bar = document.createElement('div'));
+    bar.setAttribute(TPL_BAR, '1');
+    bar.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:10px 12px;margin:2px 0 4px;border:1px solid rgba(127,127,127,.28);border-radius:8px;font-size:13px;';
+    bar.textContent = '';
+    const css = 'font:inherit;font-size:13px;padding:5px 8px;border-radius:6px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;';
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+    const id = 'tpl-pick-' + Math.random().toString(36).slice(2, 8);
+    const lab = document.createElement('label'); lab.htmlFor = id; lab.textContent = 'Template'; lab.style.cssText = 'font-weight:600;';
+    const sel = document.createElement('select'); sel.id = id; sel.style.cssText = css + 'min-width:12rem;';
+    const def = templates.find((t) => t.is_default);
+    if (!def) sel.append(new Option('No template', ''));
+    for (const t of templates) sel.append(new Option(t.name + (t.is_default ? ' (default)' : ''), t.id));
+    sel.value = st.template ? st.template.id : '';
+    sel.addEventListener('change', () => applyTemplate(form, st, templates.find((t) => t.id === sel.value) || null, true));
+    const about = document.createElement('span'); about.style.cssText = 'opacity:.7;';
+    about.textContent = st.template && st.template.about ? st.template.about : (def ? 'This project\'s default template' : '');
+    row.append(lab, sel, about);
+    bar.appendChild(row);
+    const t = st.template;
+    if (t && t.fields.length) {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;gap:8px 12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));';
+      for (const f of t.fields) {
+        const box = document.createElement('div');
+        const fid = id + '-' + f.key;
+        const l = document.createElement('label'); l.htmlFor = fid; l.style.cssText = 'display:block;font-size:12px;opacity:.8;margin-bottom:3px;';
+        l.textContent = f.label;
+        if (f.required) { const star = document.createElement('span'); star.textContent = ' *'; star.title = 'Required'; star.style.cssText = 'color:#d03b3b;font-weight:600;'; l.appendChild(star); }
+        let input;
+        if (f.type === 'choice') {
+          input = document.createElement('select');
+          input.append(new Option('Choose…', ''));
+          for (const o of f.options) input.append(new Option(o, o));
+        } else {
+          input = document.createElement('input');
+          input.type = f.type === 'number' ? 'text' : f.type === 'date' ? 'date' : 'text';
+          if (f.type === 'number') input.inputMode = 'decimal';
+          input.maxLength = 500;
+        }
+        input.id = fid;
+        input.value = st.values[f.key] || '';
+        input.setAttribute('aria-required', f.required ? 'true' : 'false');
+        input.style.cssText = css + 'width:100%;box-sizing:border-box;';
+        const err = document.createElement('div');
+        err.setAttribute('data-for', f.key);
+        err.style.cssText = 'color:#d03b3b;font-size:12px;min-height:0;margin-top:2px;';
+        input.setAttribute('aria-describedby', fid + '-err'); err.id = fid + '-err';
+        const changed = () => {
+          st.values[f.key] = input.value;
+          err.textContent = ''; input.removeAttribute('aria-invalid');
+          const summary = bar.querySelector('[data-template-msg]'); if (summary) summary.textContent = '';
+          clearTimeout(st.timer);
+          st.timer = setTimeout(() => { rewriteDescription(form, st); retitle(form, st); }, 150);
+        };
+        input.addEventListener('input', changed);
+        input.addEventListener('change', changed);
+        box.append(l, input, err);
+        grid.appendChild(box);
+      }
+      bar.appendChild(grid);
+    }
+    if (t && (t.assignee_required || t.assignee_allowed)) {
+      const line = document.createElement('div');
+      line.style.cssText = 'font-size:12px;';
+      const what = document.createElement('span'); what.textContent = 'Assignee'; what.style.cssText = 'opacity:.8;';
+      line.appendChild(what);
+      if (t.assignee_required) { const star = document.createElement('span'); star.textContent = ' *'; star.title = 'Required'; star.style.cssText = 'color:#d03b3b;font-weight:600;'; line.appendChild(star); }
+      const rule = document.createElement('span');
+      rule.textContent = ': ' + (t.assignee_allowed ? assigneeText(t) + ', from the org chart' : 'anyone in the project');
+      const err = document.createElement('div');
+      err.setAttribute('data-for', ASSIGNEE.key);
+      err.style.cssText = 'color:#d03b3b;font-size:12px;margin-top:2px;';
+      line.append(rule, err);
+      bar.appendChild(line);
+    }
+    const msg = document.createElement('div');
+    msg.setAttribute('role', 'alert');
+    msg.setAttribute('data-template-msg', '1');
+    msg.style.cssText = 'color:#d03b3b;font-size:12px;';
+    bar.appendChild(msg);
+    placeBar(form, st);
+  }
+  // Between the block that holds the title and the one that holds the description.
+  function placeBar(form, st) {
+    if (!st.bar) return;
+    const title = form.querySelector('#name'), editor = form.querySelector('#issue-modal-editor') || form.querySelector('.ProseMirror');
+    if (!title || !editor) return;
+    let spot = title;
+    while (spot.parentElement && !spot.parentElement.contains(editor)) spot = spot.parentElement;
+    if (spot.parentElement && spot.nextElementSibling !== st.bar) spot.after(st.bar);
+  }
+  function showProblems(st, list) {
+    st.bar.querySelectorAll('[data-for]').forEach((n) => { n.textContent = ''; });
+    st.bar.querySelectorAll('[aria-invalid]').forEach((n) => n.removeAttribute('aria-invalid'));
+    for (const [f, text] of list) {
+      const err = st.bar.querySelector('[data-for="' + f.key + '"]');
+      if (err) err.textContent = text;
+      const input = err && err.previousElementSibling;
+      if (input) input.setAttribute('aria-invalid', 'true');
+    }
+    const msg = st.bar.querySelector('[data-template-msg]');
+    if (msg) msg.textContent = 'Not saved yet: ' + list.map(([f, text]) => f.label + ' (' + text.charAt(0).toLowerCase() + text.slice(1) + ')').join(', ') + '.';
+    const first = st.bar.querySelector('[aria-invalid="true"]');
+    if (first) first.focus();
+  }
+  function onTemplateSubmit(e) {
+    const st = e.target && tplForms.get(e.target);
+    if (!st || st.skip || !st.template) return;
+    const form = e.target;
+    clearTimeout(st.timer);
+    const wrong = st.meta.draft ? [] : problems(st);
+    if (wrong.length) { e.preventDefault(); e.stopImmediatePropagation(); showProblems(st, wrong); return; }
+    rewriteDescription(form, st);
+    retitle(form, st);
+    const name = (st.control._formValues || {}).name || '';
+    if (st.autoTitle && /\{[^{}]+\}/.test(name)) setField(form, 'name', { target: { value: name.replace(/\{[^{}]+\}/g, '').replace(/\s+/g, ' ').trim() } });
+    st.submitted = true;
+  }
+  function firstControl(form) {
+    const root = currentFiber(form);
+    const stack = root ? [root.child] : [];
+    for (let i = 0; stack.length && i < 50000; i++) {
+      const n = stack.pop(); if (!n) continue;
+      if (isController(n.memoizedProps)) return n.memoizedProps.control;
+      stack.push(n.sibling, n.child);
+    }
+    return null;
+  }
+  function templateForms() {
+    const slug = currentSlug();
+    for (const form of document.querySelectorAll('[role="dialog"] form')) {
+      let st = tplForms.get(form);
+      if (!st) {
+        const meta = formMeta(form), control = meta && !meta.update && slug ? firstControl(form) : null;
+        if (!control) { tplForms.set(form, { skip: true }); continue; }
+        st = { meta, control, slug, project: null, data: null, template: null, values: {}, bar: null, autoTitle: null, submitted: false, timer: null };
+        tplForms.set(form, st);
+      }
+      if (st.skip) continue;
+      const v = st.control._formValues || {};
+      if ((v.project_id || null) !== st.project) {    // opened, or another project picked in the form
+        if (st.template) { const old = st.template; st.template = null; rewriteDescription(form, st, old.fields.map((f) => f.label)); retitle(form, st); }
+        if (st.bar) { st.bar.remove(); st.bar = null; }
+        st.project = v.project_id || null; st.data = null; st.values = {};
+        if (!st.project) continue;
+        const project = st.project;
+        templatesFor(slug, project).then((data) => {
+          if (tplForms.get(form) !== st || st.project !== project || !form.isConnected) return;
+          st.data = data;
+          const def = (data.templates || []).find((t) => t.is_default);
+          if (def) applyTemplate(form, st, def, false); else renderBar(form, st);
+        });
+        continue;
+      }
+      if (!st.data) continue;
+      placeBar(form, st);
+      if (st.submitted && !(v.name || '').trim() && editorOf(form) && editorOf(form).isEmpty) {   // "Create more" emptied the form
+        st.submitted = false;
+        const t = st.template; st.template = null; st.values = {}; st.autoTitle = null;
+        applyTemplate(form, st, t, false);
+      }
+    }
+  }
+  // A work item refused for its template's fields outside the create form (quick add in a list or a board,
+  // a draft made into a work item): Plane's own message there may not say why, so the reason is shown too.
+  const CREATE_CALL = /\/api\/workspaces\/[^/]+\/(projects\/[0-9a-fA-F-]{36}\/issues|draft-to-issue\/[0-9a-fA-F-]{36})\/?(\?|$)/;
+  function watchTemplateRefusals() {
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      if (String(method).toUpperCase() === 'POST' && CREATE_CALL.test(String(url))) {
+        this.addEventListener('load', () => {
+          if (this.status !== 400) return;
+          let d = null;
+          try { d = this.responseType === 'json' ? this.response : JSON.parse(this.responseText); } catch (e) { return; }
+          if (!d || d.error_code !== TPL_REFUSED || !d.error) return;
+          const fromForm = [...document.querySelectorAll('[role="dialog"] form')].some((f) => { const st = tplForms.get(f); return st && !st.skip; });
+          if (!fromForm) notice(d.error, false);
+        });
+      }
+      return open.apply(this, arguments);
+    };
+  }
+
   function inject() {
     document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
     ensureLauncher();
@@ -576,9 +1045,16 @@
     expiredLink();
     workspaceLimit();
     signupBanner();
+    templatesItem();
+    syncTemplates();
+    templateForms();
     if (shown && !shown.isConnected) document.body.appendChild(shown);
   }
   const observer = new MutationObserver(() => inject());
-  const start = () => { showFlash(); watchEmailCheck(); inject(); observer.observe(document.body, { childList: true, subtree: true }); };
+  const start = () => {
+    showFlash(); watchEmailCheck(); watchTemplateRefusals();
+    document.addEventListener('submit', onTemplateSubmit, true);
+    inject(); observer.observe(document.body, { childList: true, subtree: true });
+  };
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();

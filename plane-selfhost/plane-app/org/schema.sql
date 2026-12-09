@@ -356,3 +356,38 @@ CREATE TABLE IF NOT EXISTS custom_manager_snapshot (
     PRIMARY KEY (workspace_id, person_id)
 );
 COMMENT ON TABLE custom_manager_snapshot IS 'Custom (not Plane): each person''s derived manager at the scheduler''s last look, for the "my manager changed" notification.';
+
+-- A work item template of one project (Plane Community Edition has none): what a new work item starts
+-- with, and the fields it must carry. Managed under "Templates" in Plane's project settings
+-- (static/worktemplates.html); applied in Plane's create form by static/apps.js. A field's value is
+-- written into the work item's description as a "Label: value" line, under a "Template: <name>" line,
+-- and org-api refuses a new work item of the project that misses a required one, or whose assignee breaks
+-- the template's assignee rule (templates.py).
+CREATE TABLE IF NOT EXISTS custom_work_item_template (
+    id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id     uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    project_id       uuid NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    name             text NOT NULL,
+    about            text,                              -- what it is for, shown in the picker
+    is_default       boolean NOT NULL DEFAULT false,    -- picked for every new work item of the project
+    title            text,                              -- the title to start with; {Field label} is replaced by that field's value
+    description_html text,                              -- the description to start with (cleaned to a few tags)
+    state_id         uuid,
+    priority         text CHECK (priority IN ('urgent', 'high', 'medium', 'low', 'none')),
+    label_ids        uuid[] NOT NULL DEFAULT '{}',
+    assignee_ids     uuid[] NOT NULL DEFAULT '{}',
+    assignee_required boolean NOT NULL DEFAULT false,   -- a new work item must have an assignee
+    assignee_role_ids uuid[] NOT NULL DEFAULT '{}',     -- custom_role ids: only their holders may be assigned (empty: anyone)
+    fields           jsonb NOT NULL DEFAULT '[]',       -- [{key, label, type: text|number|date|choice, required, options}]
+    created_by       uuid,
+    updated_by       uuid,
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now(),
+    deleted_at       timestamptz
+);
+-- Added after the table was first created: who may be assigned to a new work item from the template.
+ALTER TABLE custom_work_item_template ADD COLUMN IF NOT EXISTS assignee_required boolean NOT NULL DEFAULT false;
+ALTER TABLE custom_work_item_template ADD COLUMN IF NOT EXISTS assignee_role_ids uuid[] NOT NULL DEFAULT '{}';
+CREATE UNIQUE INDEX IF NOT EXISTS custom_work_item_template_name_unique ON custom_work_item_template (project_id, lower(name)) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS custom_work_item_template_one_default ON custom_work_item_template (project_id) WHERE is_default AND deleted_at IS NULL;
+COMMENT ON TABLE custom_work_item_template IS 'Custom (not Plane): work item templates of a project (title, description, state, priority, labels, assignees) and the fields a new work item must carry.';

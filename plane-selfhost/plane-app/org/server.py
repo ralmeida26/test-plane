@@ -40,6 +40,7 @@ import settings  # noqa: F401  (registers its routes)
 import setup  # noqa: F401  (registers its routes)
 import signup  # noqa: F401  (registers its routes)
 import tasks  # noqa: F401  (registers its routes)
+import templates  # noqa: F401  (registers its routes)
 import tickets  # noqa: F401  (registers its routes)
 import workspaces  # noqa: F401  (registers its routes)
 

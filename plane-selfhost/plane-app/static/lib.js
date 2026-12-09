@@ -1,4 +1,4 @@
-/* Shared helpers for the company apps that talk to org-api (org, tasks, home, admin).
+/* Shared helpers for the company apps that talk to org-api (org, tasks, home, admin, dashboard).
    Served at /apps/lib.js; a page includes it with <script src="/apps/lib.js"></script> and
    <link rel="stylesheet" href="/apps/lib.css">, then calls App.boot().
 
@@ -103,7 +103,7 @@ const App = (() => {
     return state;
   }
 
-  const NAV = [['tasks', 'Tasks', '/tasks'], ['org', 'Org chart', '/org'], ['clock', 'Clock in / out', '/clock'],
+  const NAV = [['tasks', 'Tasks', '/tasks'], ['dashboard', 'Dashboard', '/dashboard'], ['org', 'Org chart', '/org'], ['clock', 'Clock in / out', '/clock'],
                ['blank', 'Attendance', '/blank'], ['leave', 'Leave', '/leave'], ['approvals', 'Approvals', '/approvals'], ['okrs', 'OKRs', '/okrs']];
   /** The same header links on every page that uses this file; <nav id="nav" data-here="org"></nav>. */
   function renderNav() {

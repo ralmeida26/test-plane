@@ -200,6 +200,83 @@ own at its URL. **After every Plane upgrade run `plane-app/web/update-index.sh`*
 it copies the new image's `index.html` (whose asset file names change with
 each release) and re-adds the tag; then recreate the `web` container.
 
+### Survey jobs (Surveyor project) and clock-in by curl
+
+The Head of Claims creates a work item in the **Surveyor** project (identifier
+`SRV`) in Plane's own screens: the claim details as `Label: value` lines in the
+description (`Claim:`, `Customer:`, `Vehicle:`, `Location:` …), the deadline as
+the due date, the assessment type as a label (Motor, Property, Re-inspection).
+New items start in *Ready for survey*. There is no assessment app yet, so the
+surveyor's two events are sent with curl:
+
+```bash
+export PLANE_API_KEY=...        # token of a member of the Surveyor project; never in a file
+plane-app/surveyor/survey.sh pick    SRV-12 surveyor@example.com   # add as assignee, In survey, start date, clock-in
+plane-app/surveyor/survey.sh submit  SRV-12                        # clock-out, Submitted
+plane-app/surveyor/survey.sh release SRV-12                        # give it back (closes the visit, surveyor unassigned)
+plane-app/surveyor/survey.sh show    SRV-12                        # surveyor, assignees, visits with their times
+```
+
+`PLANE_URL` (default `http://localhost`) and `PLANE_WORKSPACE` (default
+`axxion`) choose the instance. The clock-in and clock-out are two comments,
+"Clocked in by @surveyor." and "Clocked out by @surveyor, assessment
+submitted.", with `external_source` `surveyor-clock` and `external_id`
+`SRV-12:in:1` / `SRV-12:out:1`. **Their time stamps are the exact times**:
+Plane's start and due dates hold a day only, and Community Edition has no
+custom fields. Plane refuses a second comment with the same id, so a repeated
+call records nothing twice. The token used so far belongs to the bot account
+*Assessment app* (`assessment_app_<workspace id>`, a member of the Surveyor
+project only, token label `survey.sh` in `api_tokens`); the surveyors must be
+members of the Surveyor project to be assigned. Their hours appear on
+`/blank` under **Surveyors**: per surveyor and day, first clock in, last clock
+out, attendance day and time on survey, in the workspace's time zone.
+
+The Surveyor project's default work item template, **Workshop survey** (see
+below), makes the workshop's name and address mandatory on every new job, and
+requires it to be assigned to the holder of the org chart's role "Head of
+CLaims" (Leon today) and nobody else. `pick` therefore adds the surveyor next
+to the Head of Claims instead of refusing an assigned job (any job in *Ready
+for survey* can be picked), and `release` takes only the surveyor off again
+(not someone who was assigned before the pick: their clock-in comment says
+"(already assigned)"). Who did a visit is the mention in its clock-in comment.
+
+### Work item templates (project settings → Templates)
+
+Plane Community Edition has no work item templates and no custom fields. A
+project's admins keep templates under **Templates** in Plane's project settings
+(the page is `static/worktemplates.html`, opened there by `apps.js`): a name,
+whether it is the project's default, a title with `{Field}` placeholders, a
+description, state, priority, labels, assignees, and **fields** (text, number,
+date or choice; optional or required), and an **assignee rule**: *An assignee
+is required* and *Who may be assigned* (anyone, or whoever holds one role of
+the org chart when the work item is created; the create form assigns that
+person). Plane's "Create new work item" form then
+shows a template picker and the fields; their values are written into the
+description as `Label: value` lines under `Template: <name>`, and Save is held
+back while a required field is empty.
+
+The rule is enforced by org-api (`org/templates.py`, table
+`custom_work_item_template`) for every new work item, whatever creates it: the
+create form, a quick add, a copy, a draft, the public API. Caddy sends Plane's
+three create requests (`@workitemcreate`, `@drafttoissue`,
+`@apiworkitemcreate`) to org-api first; a work item missing a required line is
+refused with 400 `TEMPLATE_FIELDS_REQUIRED` and a sentence naming the fields,
+and so is one whose assignees break the template's assignee rule (the
+assignees Plane would keep, else the project's default assignee, checked
+against the role's holders today); anything else goes on to Plane unchanged.
+There is no fallback: while org-api is down no work item can be created. An API
+client adds the lines itself:
+
+```
+<p>Template: Workshop survey</p><p>Workshop name: …</p><p>Workshop address: …</p>
+```
+
+and, for Workshop survey, the Head of Claims' user id in `assignees` (public
+API) or `assignee_ids` (web app).
+
+The rule holds at creation only (editing the description afterwards is not
+checked), and Plane's intake is not covered.
+
 ### How an approval moves
 
 1. The requester submits on `/approvals`. The page walks the Org Chart upward
@@ -335,7 +412,8 @@ python3 -I plane-app/mock/seed.py --invite you@example.com
 
 ```
 plane-app/
-  Caddyfile            proxy config: stock Caddyfile + the /home, /tasks, /admin, /clock, /blank, /leave, /approvals, /okrs, /org, /org/api, /docs, /docs/pdf, /apps/launcher.js, /apps/lib.js and /apps/lib.css routes
+  Caddyfile            proxy config: stock Caddyfile + the /home, /tasks, /admin, /clock, /blank, /leave, /approvals, /okrs, /templates, /org, /org/api, /docs, /docs/pdf, /apps/launcher.js, /apps/lib.js and /apps/lib.css routes,
+                       and Plane's three work item create requests, sent to org-api first (work item templates)
   docker-compose.yaml  stock compose file + two proxy mounts, the web index.html mount, and the org-api service
   plane.env.example    plane.env with the generated secrets replaced by placeholders (committed; plane.env itself is not)
   make-env.sh          writes plane.env from plane.env.example with fresh secrets (run once on a new machine);
@@ -344,14 +422,17 @@ plane-app/
   static/tasks.html    tasks and tickets page
   static/admin.html    admin page (set up, task types, intake templates, settings, audit log)
   static/clock.html    clock in / out page
-  static/blank.html    attendance analytics page
+  static/blank.html    attendance analytics page (Attendance shifts; surveyors' hours from their Surveyor tasks)
+  surveyor/survey.sh   surveyor clock-in / clock-out with curl: pick, submit, release, show (Plane's public API)
   static/leave.html    leave and absence page
   static/approvals.html approvals page
   static/okrs.html     OKRs page
+  static/worktemplates.html  work item templates of a project (/templates; opened under Templates in Plane's project settings)
   static/org.html      org chart page (my chart, team, roles, people, structure, my profile)
   static/lib.js        shared helper of the pages that talk to org-api (sign-in, workspace, fetch, dialogs, dates)
   static/lib.css       their shared styles
-  static/apps.js       the script that adds the 9-dot app launcher and the Org chart item to Plane
+  static/apps.js       the script that adds the 9-dot app launcher and the Org chart item to Plane,
+                       and the Templates item in project settings and the template row in Plane's create form
   static/docs.html     technical documentation module (served at /docs; see "Technical documentation" below)
   static/docs/         PDF exports of it (served at /docs/pdf/) and export-pdf.sh, which regenerates them
   web/index.html       Plane's index.html plus that script tag (mounted into the web container)
@@ -364,6 +445,7 @@ plane-app/
   org/avail.py         clocked in / on leave / open tasks per person
   org/audit.py         the audit trail
   org/planelog.py      Plane's workspace and project settings pages (General, Members), logged to the audit trail
+  org/templates.py     work item templates, and the rule that a new work item carries its template's required fields
   org/settings.py      per-workspace settings (limits, thresholds, the company's words)
   org/tasks.py         tasks: lists, detail, create, assign, take, release, comments, task types, intake templates
   org/taskrules.py     task rules without a database: statuses, working days, escalation steps, recurrence, chain order

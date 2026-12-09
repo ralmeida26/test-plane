@@ -54,6 +54,14 @@
 		file_server
 	}
 
+	# Dashboard page: static/dashboard.html (work items across the projects you are a member of; reads Plane's API only)
+	@dashboard path /dashboard /dashboard/ /dashboard.html
+	handle @dashboard {
+		root * /srv/static
+		rewrite * /dashboard.html
+		file_server
+	}
+
 	# Admin page: static/admin.html (task setup, task types, intake templates, settings; via org-api)
 	@adminpage path /admin /admin/ /admin.html
 	handle @adminpage {
@@ -104,6 +112,14 @@
 		file_server
 	}
 
+	# Work item templates page: static/worktemplates.html (opened by apps.js under "Templates" in Plane's
+	# project settings; reads and writes through org-api's /templates endpoints)
+	@worktemplates path /templates /templates/ /worktemplates.html
+	handle @worktemplates {
+		root * /srv/static
+		rewrite * /worktemplates.html
+		file_server
+	}
 	# Analytics page: static/blank.html
 	@blank path /blank /blank/ /blank.html
 	handle @blank {
@@ -249,6 +265,38 @@
 	}
 	handle @projectmemberone {
 		rewrite * /org/api/plane/project/members/one?workspace={re.projectmemberone.1}&project={re.projectmemberone.2}&member={re.projectmemberone.3}
+		reverse_proxy org-api:8080
+	}
+
+	# Work item templates (org/templates.py): a new work item must carry the required fields of its
+	# template. Plane's three requests that create a work item go to org-api first, which refuses one that
+	# misses a required field ("Workshop name: …" in the description) and otherwise hands the request on to
+	# Plane as it came. @workitemcreate is the web app's (the create form, quick add, a copy);
+	# @drafttoissue turns a draft into a work item; @apiworkitemcreate is the public API (X-Api-Key). No
+	# handle_errors fallback on purpose: without org-api the rule would not hold, so no work item is
+	# created until it answers again.
+	@workitemcreate {
+		method POST
+		path_regexp workitemcreate ^/api/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/issues/?$
+	}
+	handle @workitemcreate {
+		rewrite * /org/api/templates/check/create?workspace={re.workitemcreate.1}&project={re.workitemcreate.2}
+		reverse_proxy org-api:8080
+	}
+	@drafttoissue {
+		method POST
+		path_regexp drafttoissue ^/api/workspaces/([^/]+)/draft-to-issue/([0-9a-fA-F-]{36})/?$
+	}
+	handle @drafttoissue {
+		rewrite * /org/api/templates/check/draft?workspace={re.drafttoissue.1}&draft={re.drafttoissue.2}
+		reverse_proxy org-api:8080
+	}
+	@apiworkitemcreate {
+		method POST
+		path_regexp apiworkitemcreate ^/api/v1/workspaces/([^/]+)/projects/([0-9a-fA-F-]{36})/(issues|work-items)/?$
+	}
+	handle @apiworkitemcreate {
+		rewrite * /org/api/templates/check/api?workspace={re.apiworkitemcreate.1}&project={re.apiworkitemcreate.2}&kind={re.apiworkitemcreate.3}
 		reverse_proxy org-api:8080
 	}
 

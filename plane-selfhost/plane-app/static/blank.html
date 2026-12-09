@@ -152,6 +152,23 @@
       </table>
       <p class="foot">Source: Plane. People are the workspace's members and their department comes from the org chart's role map (<a href="/org">/org</a>); clock times come from the Attendance project, where each shift is a work item whose creation time is the clock in and whose completion time is the clock out.</p>
     </section>
+
+    <section class="kpis hidden" id="s-kpis">
+      <div class="card tile"><div class="label">Surveyors on a survey now</div><div class="value" id="s-now">—</div><div class="note" id="s-now-note">open visits</div></div>
+      <div class="card tile"><div class="label">Visits, last 30 days</div><div class="value" id="s-visits">—</div><div class="note" id="s-visits-note"></div></div>
+      <div class="card tile"><div class="label">Time on survey, last 7 days</div><div class="value" id="s-week">—</div><div class="note">closed visits only</div></div>
+    </section>
+
+    <section class="card hidden" id="survey-card">
+      <h2>Surveyors: attendance from their survey tasks</h2>
+      <p class="sub" id="survey-sub">Last 30 days, newest first. One row per surveyor and day.</p>
+      <div id="survey-msg" class="muted hidden"></div>
+      <table id="survey-table">
+        <thead><tr><th>Surveyor</th><th>Day</th><th>Tasks</th><th>First clock in</th><th>Last clock out</th><th class="num">Attendance day</th><th class="num">On survey</th></tr></thead>
+        <tbody id="survey-rows"></tbody>
+      </table>
+      <p class="foot" id="survey-foot">Source: Plane, the Surveyor project (SRV). A visit is a <q>Clocked in by @surveyor</q> comment and its <q>Clocked out</q> or <q>Released</q> comment, both with the external source <code>surveyor-clock</code> (written by <code>plane-app/surveyor/survey.sh</code>); the times are the comments' own timestamps, because a work item's start and due dates hold a day only. <b>On survey</b> adds up the closed visits; <b>Attendance day</b> runs from the first clock in to the last clock out, so travel between jobs counts. A visit counts on the day it started.</p>
+    </section>
   </main>
 
   <script>
@@ -191,8 +208,9 @@
       for (const ws of workspaces) {
         let projects;
         try { projects = asList(await api(`/api/workspaces/${ws.slug}/projects/`)); } catch { continue; }
-        const attendance = projects.find((p) => p.identifier === 'ATT');
-        if (attendance) { rememberWorkspace(ws); return { workspace: ws, attendance }; }
+        const attendance = projects.find((p) => p.identifier === 'ATT') || null;
+        const surveyor = projects.find((p) => p.identifier === 'SRV') || null;
+        if (attendance || surveyor) { rememberWorkspace(ws); return { workspace: ws, attendance, surveyor }; }
       }
       return null;
     }
@@ -265,6 +283,101 @@
       if (!r.flagged) return 'Within the last year';
       if (r.days === null) return 'Never clocked in';
       return r.openSession ? 'Over a year · clocked in, never clocked out' : 'Over a year since last clock event';
+    }
+
+    // ---- surveyors: visits recorded as comments on Surveyor (SRV) tasks ------
+    const SURVEY_SOURCE = 'surveyor-clock', SURVEY_DAYS = 30;
+    const MENTION = /entity_identifier="([0-9a-fA-F-]{36})"/;
+    async function mapLimit(items, limit, fn) {
+      let next = 0;
+      const worker = async () => { while (next < items.length) { const i = next++; await fn(items[i]); } };
+      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    }
+    // Tasks picked in the window (start date) or still in the started group; each one's visit comments.
+    async function fetchVisits(slug, project) {
+      const since = new Date(Date.now() - SURVEY_DAYS * DAY).toISOString().slice(0, 10);
+      const tasks = (await fetchAllIssues(slug, project.id))
+        .filter((t) => t.state__group === 'started' || (t.start_date && t.start_date >= since));
+      const visits = [];
+      await mapLimit(tasks, 6, async (t) => {
+        const comments = asList(await api(`/api/workspaces/${slug}/projects/${project.id}/issues/${t.id}/comments/`));
+        const byN = new Map();
+        for (const c of comments) {
+          const m = c.external_source === SURVEY_SOURCE && /:(in|out):(\d+)$/.exec(c.external_id || '');
+          if (!m) continue;
+          const v = byN.get(m[2]) || { task: t, n: +m[2], inAt: null, outAt: null, who: null, released: false };
+          const who = (MENTION.exec(c.comment_html || '') || [])[1] || null;
+          if (m[1] === 'in') { v.inAt = c.created_at; v.who = who || v.who; }
+          else { v.outAt = c.created_at; v.released = /Released/.test(c.comment_html || ''); v.who = v.who || who; }
+          byN.set(m[2], v);
+        }
+        // The surveyor is the person the clock-in comment mentions; a job also carries the Head of Claims as
+        // assignee, so the assignee stands in only when there is exactly one (a comment written by hand).
+        const only = (t.assignee_ids || []).length === 1 ? t.assignee_ids[0] : null;
+        for (const v of byN.values()) if (v.inAt) { v.who = v.who || only; visits.push(v); }
+      });
+      return visits;
+    }
+    function inZone(tz) {
+      try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return tz; } catch { return undefined; }
+    }
+    const dayKey = (iso, tz) => new Date(iso).toLocaleDateString('en-CA', { timeZone: tz });
+    const fmtDay = (key) => new Date(key + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    const fmtTime = (iso, tz) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: tz }) : '—';
+    const minutesOf = (a, b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / 60000));
+    const fmtHM = (min) => Math.floor(min / 60) + 'h ' + String(Math.round(min % 60)).padStart(2, '0') + 'm';
+
+    function surveyDays(visits, tz) {
+      const days = new Map();
+      for (const v of visits) {
+        const day = dayKey(v.inAt, tz), key = (v.who || '?') + '|' + day;
+        if (!days.has(key)) days.set(key, { who: v.who, day, visits: [], firstIn: null, lastOut: null, minutes: 0, open: 0 });
+        const d = days.get(key);
+        d.visits.push(v);
+        if (!d.firstIn || v.inAt < d.firstIn) d.firstIn = v.inAt;
+        if (v.outAt) { if (!d.lastOut || v.outAt > d.lastOut) d.lastOut = v.outAt; d.minutes += minutesOf(v.inAt, v.outAt); }
+        else d.open++;
+      }
+      return [...days.values()];
+    }
+
+    function renderSurveyors(ctx, visits, memberNames, tz) {
+      const name = (id) => (id && memberNames.get(id)) || 'Unknown surveyor';
+      const slug = ctx.workspace.slug, now = Date.now();
+      const recent = visits.filter((v) => now - new Date(v.inAt).getTime() <= SURVEY_DAYS * DAY || !v.outAt);
+      const open = recent.filter((v) => !v.outAt);
+      $('s-now').textContent = new Set(open.map((v) => v.who)).size.toLocaleString();
+      $('s-now-note').textContent = open.length ? open.map((v) => `${name(v.who)} on SRV-${v.task.sequence_id}`).join(', ') : 'nobody is clocked in on a survey';
+      $('s-visits').textContent = recent.length.toLocaleString();
+      $('s-visits-note').textContent = new Set(recent.map((v) => v.task.id)).size + ' tasks, ' + new Set(recent.map((v) => v.who)).size + ' surveyors';
+      const week = recent.filter((v) => v.outAt && now - new Date(v.inAt).getTime() <= 7 * DAY);
+      $('s-week').textContent = fmtHM(week.reduce((sum, v) => sum + minutesOf(v.inAt, v.outAt), 0));
+
+      const rows = surveyDays(recent, tz).sort((a, b) => b.day.localeCompare(a.day) || name(a.who).localeCompare(name(b.who)));
+      const body = $('survey-rows'); body.textContent = '';
+      $('survey-msg').classList.toggle('hidden', rows.length > 0);
+      $('survey-table').classList.toggle('hidden', rows.length === 0);
+      if (!rows.length) $('survey-msg').textContent = 'No visits in the last 30 days. A visit starts when plane-app/surveyor/survey.sh pick assigns a Surveyor task.';
+      for (const d of rows) {
+        const tr = document.createElement('tr');
+        const td = (text, cls) => { const c = document.createElement('td'); if (cls) c.className = cls; c.textContent = text; tr.appendChild(c); return c; };
+        td(name(d.who)); td(fmtDay(d.day));
+        const tasksCell = td('');
+        d.visits.sort((a, b) => a.inAt.localeCompare(b.inAt)).forEach((v, i) => {
+          if (i) tasksCell.appendChild(document.createTextNode(', '));
+          const a = document.createElement('a');
+          a.href = `/${slug}/projects/${ctx.surveyor.id}/issues/${v.task.id}/`;
+          a.textContent = `SRV-${v.task.sequence_id}` + (v.n > 1 ? ` (visit ${v.n})` : '');
+          a.title = `${v.task.name}\n${fmtTime(v.inAt, tz)} – ${v.outAt ? fmtTime(v.outAt, tz) : 'open'}${v.released ? ' (released)' : ''}`;
+          tasksCell.appendChild(a);
+          if (v.released) tasksCell.appendChild(document.createTextNode(' (released)'));
+        });
+        td(fmtTime(d.firstIn, tz)); td(d.lastOut ? fmtTime(d.lastOut, tz) : '—');
+        td(d.open ? 'open' : (d.lastOut ? fmtHM(minutesOf(d.firstIn, d.lastOut)) : '—'), 'num');
+        td(fmtHM(d.minutes) + (d.open ? ' + open' : ''), 'num');
+        body.appendChild(tr);
+      }
+      $('survey-sub').textContent = `Last 30 days, newest first. One row per surveyor and day, in the workspace time zone (${tz || 'browser time'}).`;
     }
 
     // ---- rendering ----------------------------------------------------------
@@ -359,23 +472,38 @@
           if (e.status === 401 || e.status === 403) { gate.innerHTML = '<a href="/">Sign in to Plane</a> to see attendance analytics.'; return; }
           throw e;
         }
-        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the workspace.'; return; }
+        if (!ctx) { gate.classList.remove('hidden'); gate.textContent = 'No Attendance project (identifier ATT) or Surveyor project (identifier SRV) is visible to your account. Run plane-app/mock/seed.py, or ask an admin to add you to the workspace.'; return; }
         $('scope').textContent = ctx.workspace.name + ' workspace';
-        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${ctx.attendance.id}/issues/`;
-        $('attendance-link').textContent = 'Attendance in Plane';
+        const home = ctx.attendance || ctx.surveyor;
+        $('attendance-link').href = `/${ctx.workspace.slug}/projects/${home.id}/issues/`;
+        $('attendance-link').textContent = ctx.attendance ? 'Attendance in Plane' : 'Surveyor in Plane';
+        const tz = inZone(ctx.workspace.timezone);
 
-        const [memberNames, deptIndex, issues] = await Promise.all([
+        const [memberNames, deptIndex, issues, visits] = await Promise.all([
           fetchMembers(ctx.workspace.slug),
-          fetchDepartmentIndex(ctx.workspace.slug),
-          fetchAllIssues(ctx.workspace.slug, ctx.attendance.id),
+          ctx.attendance ? fetchDepartmentIndex(ctx.workspace.slug) : new Map(),
+          ctx.attendance ? fetchAllIssues(ctx.workspace.slug, ctx.attendance.id) : [],
+          ctx.surveyor ? fetchVisits(ctx.workspace.slug, ctx.surveyor).catch((e) => e) : null,
         ]);
-        const shifts = issues.map(toShift);
-        const rows = buildRows(memberNames, deptIndex, summarize(shifts));
-        renderKpis(rows, shifts.length);
-        renderChart(rows);
-        renderTable(rows);
         gate.classList.add('hidden');
-        for (const id of ['kpis', 'chart-card', 'table-card']) $(id).classList.remove('hidden');
+        if (ctx.attendance) {
+          const shifts = issues.map(toShift);
+          const rows = buildRows(memberNames, deptIndex, summarize(shifts));
+          renderKpis(rows, shifts.length);
+          renderChart(rows);
+          renderTable(rows);
+        }
+        for (const id of ['kpis', 'chart-card', 'table-card']) $(id).classList.toggle('hidden', !ctx.attendance);
+        for (const id of ['s-kpis', 'survey-card']) $(id).classList.toggle('hidden', !ctx.surveyor);
+        if (visits instanceof Error) {
+          $('s-kpis').classList.add('hidden');
+          $('survey-table').classList.add('hidden');
+          $('survey-msg').classList.remove('hidden');
+          $('survey-msg').textContent = 'Could not read the Surveyor project: ' + visits.message
+            + (visits.status === 403 ? ' (you are not a member of the Surveyor project; ask its admin to add you).' : '');
+        } else if (visits) {
+          renderSurveyors(ctx, visits, memberNames, tz);
+        }
       } catch (e) {
         gate.classList.remove('hidden');
         gate.textContent = 'Could not load analytics: ' + e.message;
