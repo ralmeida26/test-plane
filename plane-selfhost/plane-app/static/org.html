@@ -71,7 +71,6 @@
     <section class="card hidden" id="app">
       <div class="tabs" id="tabs" role="tablist" aria-label="Org chart views"></div>
       <div id="panel" role="tabpanel"></div>
-      <p class="foot">Source: the <code>custom_level</code>, <code>custom_department</code>, <code>custom_role</code> and <code>custom_person</code> tables in Plane's own PostgreSQL database, served by the <code>org-api</code> service. A person's manager is derived from the role map.</p>
     </section>
   </main>
 
@@ -369,8 +368,7 @@
           el('span', 'secondary', `${plural(Math.min(state.up, above.length), 'level')} up · ${Math.min(state.down, depth)} down`),
           el('span', 'spacer'),
           el('span', 'secondary', `Centred on ${f.full_name}` + (above.length ? ` · reports to ${above[0].full_name}` : ' · top of the chart'))),
-        el('div', 'chart-scroll', tree),
-        el('p', 'legend', 'Click any person to centre the chart on them. "View up" adds the next manager above; "View down" adds the next level of reports below. Managers above show how many other people they manage.'));
+        el('div', 'chart-scroll', tree));
     }
 
     // ---- profiles (the dialog and the My profile tab) -----------------------------------------
