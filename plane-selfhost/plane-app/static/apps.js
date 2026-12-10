@@ -1,10 +1,13 @@
 // Plane "apps": a Google-style app launcher (the 9-dot button in Plane's top bar) plus the
 // "Org chart" and "Dashboard" items in Plane's sidebar, work item templates ("Templates" in a project's settings, and a
-// template picker with the template's fields in Plane's "Create new work item" form), and two things on Plane's Members settings page: the disabled
+// template picker with the template's fields in Plane's "Create new work item" form), Plane's create buttons hidden from a
+// person whose role may not create work items or projects (the org chart's "Create tickets", "Create projects"), Plane's workspace settings kept to the instance admin (the
+// links to them hidden for everybody else, and their addresses sent back to the workspace's home), and two things on Plane's Members settings page: the disabled
 // role select and row menu (Remove, Leave) of an instance admin, and the "Resend invite" button and the expiry of a pending
 // invitation (plus the reason on the page an expired invitation link opens, and on /create-workspace once the installation
-// has its one workspace, and on the sign-in and sign-up pages why an address goes no further than the email step). Loaded by the one script tag added to Plane's index.html
-// (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /clock, ...);
+// has its one workspace, and on the sign-in and sign-up pages why an address goes no further than the email step), and the lines
+// from Notion at the top of a Notion work item's description kept read-only. Loaded by the one script tag added to Plane's index.html
+// (web/update-index.sh). Each app is one of the custom pages the proxy serves (/org, /tasks, ...);
 // it opens inside Plane's page area (an iframe in embed mode) with Plane's sidebar and top bar left
 // in place. The open app lives in the URL hash (#app=<id>), so Back/Forward and reload keep it, and
 // any navigation Plane makes (its router calls history.pushState) closes it.
@@ -20,16 +23,8 @@
       icon: '<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 6.25l1.25 1.25L8.5 5.25M5 10.5h6M10 6.5h1"/>' },
     { id: 'dashboard', label: 'Dashboard', hint: 'Work items across your projects: totals, trends and workload', url: '/dashboard', color: '#c2255c',
       icon: '<rect x="1.75" y="1.75" width="5.5" height="5.5" rx="1"/><rect x="8.75" y="1.75" width="5.5" height="3.5" rx="1"/><rect x="8.75" y="6.75" width="5.5" height="7.5" rx="1"/><rect x="1.75" y="8.75" width="5.5" height="5.5" rx="1"/>' },
-    { id: 'clock', label: 'Clock in / out', hint: 'Start and end your shift', url: '/clock', color: '#2a78d6',
-      icon: '<circle cx="8" cy="8" r="6.25"/><path d="M8 4.5V8l2.5 1.5"/>' },
-    { id: 'attendance', label: 'Attendance', hint: 'Who has not clocked in or out for too long', url: '/blank', color: '#0f8b8d',
+    { id: 'attendance', label: 'Attendance', hint: 'Surveyors\' hours, from their survey jobs', url: '/blank', color: '#0f8b8d',
       icon: '<path d="M2 13.5h12"/><path d="M3.5 11V7M7 11V4M10.5 11V8.5M14 11V5.5"/>' },
-    { id: 'leave', label: 'Leave & absence', hint: 'Request time off, see who is away', url: '/leave', color: '#eda100',
-      icon: '<rect x="1.75" y="3" width="12.5" height="11" rx="1.5"/><path d="M1.75 6.5h12.5M5 1.5v3M11 1.5v3"/><path d="M5.5 10.5l1.75 1.5L10.5 9"/>' },
-    { id: 'approvals', label: 'Approvals', hint: 'Repair awards, estimates and spend waiting on you', url: '/approvals', color: '#1baf7a',
-      icon: '<circle cx="8" cy="8" r="6.25"/><path d="M5 8.25l2 2 4-4.5"/>' },
-    { id: 'okrs', label: 'OKRs', hint: 'Company, team and personal targets', url: '/okrs', color: '#d03b3b',
-      icon: '<circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="3.5"/><circle cx="8" cy="8" r="0.9" fill="currentColor"/>' },
     { id: 'admin', label: 'Admin', hint: 'Task types, intake templates and settings', url: '/admin', color: '#7a5c3e',
       icon: '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>' },
     { id: 'docs', label: 'Technical docs', hint: 'How the apps are built, every feature and the data model', url: '/docs', color: '#52514e',
@@ -284,6 +279,54 @@
       }
       if (ours.nextElementSibling !== next) container.insertBefore(ours, next);
       next = ours;
+    }
+  }
+
+  // ---- Workspace settings: the instance admin's alone ----------------------------------
+  // Only the instance admin opens Plane's workspace settings (/<slug>/settings/: General, Members, Billing &
+  // Plans, Exports, Webhooks); org-api refuses the changes those pages make for anybody else (org/wssettings.py).
+  // So that nobody else is offered the way in, every link to those pages (the "Settings" and "Invite members"
+  // buttons of the workspace menu, the items of the settings menu) is hidden for them, and an address of one of
+  // those pages opened anyway (typed, bookmarked, Plane's command palette) goes to the workspace's home, where
+  // the reason is shown. Until org-api has answered the links stay hidden; if it cannot be reached they are
+  // shown again (the changes still go through org-api). Project settings (/<slug>/settings/projects/...) and
+  // the profile settings (/settings/profile/..., which /<slug>/settings/account/ forwards to) are not
+  // workspace settings and stay as they are.
+  const WS_SETTINGS = /^\/([^/]+)\/settings(?:\/(?:members|billing|exports|webhooks)(?:\/[^/]+)?)?\/?$/;
+  const WS_SETTINGS_HIDDEN = 'data-instance-admin-only';
+  const WS_SETTINGS_REFUSED = 'Only the instance admin can open the workspace settings.';
+  const settingsAccess = new Map();   // slug -> true (the viewer is the instance admin), false, or null while org-api is asked
+  let leavingSettings = false;
+  function canOpenSettings(slug) {
+    if (!settingsAccess.has(slug)) {
+      settingsAccess.set(slug, null);
+      fetch('/org/api/workspace-settings/access?workspace=' + encodeURIComponent(slug), { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : Promise.reject(r)))
+        .then((d) => { settingsAccess.set(slug, !!d.instance_admin); guardSettings(); })
+        .catch(() => { settingsAccess.set(slug, true); guardSettings(); });
+    }
+    return settingsAccess.get(slug);
+  }
+  function guardSettings() {
+    const slug = currentSlug();
+    const allowed = slug ? canOpenSettings(slug) : true;
+    for (const a of document.querySelectorAll('a[href*="/settings"]')) {
+      let path = '';
+      try { const u = new URL(a.href, location.href); if (u.origin === location.origin) path = u.pathname; } catch (e) { /* not a link of this site */ }
+      const hide = WS_SETTINGS.test(path) && allowed !== true;
+      if (hide && !a.hasAttribute(WS_SETTINGS_HIDDEN)) {
+        a.setAttribute(WS_SETTINGS_HIDDEN, '');
+        a.style.setProperty('display', 'none', 'important');
+      } else if (!hide && a.hasAttribute(WS_SETTINGS_HIDDEN)) {
+        a.removeAttribute(WS_SETTINGS_HIDDEN);
+        a.style.removeProperty('display');
+      }
+    }
+    const here = WS_SETTINGS.exec(location.pathname);
+    if (here && allowed === false && !leavingSettings) {
+      leavingSettings = true;
+      try { sessionStorage.setItem(RESEND_FLASH, JSON.stringify({ text: WS_SETTINGS_REFUSED, ok: false })); } catch (e) { /* no storage: the reason is not shown */ }
+      location.replace('/' + here[1] + '/');
     }
   }
 
@@ -1018,16 +1061,29 @@
   }
   // A work item refused for its template's fields outside the create form (quick add in a list or a board,
   // a draft made into a work item): Plane's own message there may not say why, so the reason is shown too.
+  // A work item of the Surveyor project (SRV) given a priority, when it is created or changed (org/surveyor.py),
+  // is refused with SURVEYOR_NO_PRIORITY: that reason is shown wherever it happened, the create form included.
   const CREATE_CALL = /\/api\/workspaces\/[^/]+\/(projects\/[0-9a-fA-F-]{36}\/issues|draft-to-issue\/[0-9a-fA-F-]{36})\/?(\?|$)/;
+  const UPDATE_CALL = /\/api\/workspaces\/[^/]+\/projects\/[0-9a-fA-F-]{36}\/issues\/[0-9a-fA-F-]{36}\/?(\?|$)/;
+  const PROJECT_CALL = /\/api\/workspaces\/[^/]+\/projects\/?(\?|$)/;
+  const NO_PRIORITY = 'SURVEYOR_NO_PRIORITY';
   function watchTemplateRefusals() {
     const open = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
-      if (String(method).toUpperCase() === 'POST' && CREATE_CALL.test(String(url))) {
+      const m = String(method).toUpperCase();
+      const creating = m === 'POST' && CREATE_CALL.test(String(url));
+      const changing = (m === 'PATCH' || m === 'PUT') && UPDATE_CALL.test(String(url));
+      const project = m === 'POST' && PROJECT_CALL.test(String(url));
+      if (creating || changing || project) {
         this.addEventListener('load', () => {
-          if (this.status !== 400) return;
+          if (this.status !== 400 && this.status !== 403) return;
           let d = null;
           try { d = this.responseType === 'json' ? this.response : JSON.parse(this.responseText); } catch (e) { return; }
-          if (!d || d.error_code !== TPL_REFUSED || !d.error) return;
+          if (!d || !d.error) return;
+          if ((creating && d.error_code === MAY_NOT_CREATE) || (project && d.error_code === MAY_NOT_CREATE_PROJECT)) { notice(d.error, false); return; }   // the role may not create (see guardCreate)
+          if (this.status !== 400) return;
+          if (d.error_code === NO_PRIORITY) { notice(d.error, false); return; }
+          if (!creating || d.error_code !== TPL_REFUSED) return;
           const fromForm = [...document.querySelectorAll('[role="dialog"] form')].some((f) => { const st = tplForms.get(f); return st && !st.skip; });
           if (!fromForm) notice(d.error, false);
         });
@@ -1036,10 +1092,208 @@
     };
   }
 
+  // ---- Plane's ways into a new work item or project, for a role that may not create one --------
+  // The org chart's "Create tickets" and "Create projects" (Structure -> Permissions, for a level or a role)
+  // set to No mean no new work item, or no new project, from their holders: org-api refuses Plane's create
+  // requests (ROLE_MAY_NOT_CREATE from org/templates.py, ROLE_MAY_NOT_CREATE_PROJECT from org/planelog.py; a
+  // workspace admin always may). So that nobody is offered what is then refused, Plane's create controls are
+  // hidden from them: a button, menu item, command or quick add whose own text or aria-label is one of the
+  // kind's labels (CREATE_KINDS). Work items: "Add work item" in a project's header, "New work item" in the
+  // sidebar, the command menu and under a list or a board column, "Make a copy" in a work item's menu,
+  // "Create your first work item"; and the "+" (aria-label "Add") beside a board column's "Collapse group".
+  // Projects: "Add Project" on the projects page, the sidebar's "+" ("Create project", "Create new project"),
+  // "New project" in the command menu, "Create your first project". If Plane's create form opens all the same
+  // (a shortcut, a sub-work item's "Create new"), the reason is shown at its top and its submit does nothing;
+  // a work item draft can still be saved. GET /org/api/can-create says what, once per workspace and again
+  // after a minute. The labels are Plane's English ones: in another language the controls stay, and
+  // org-api's refusal, shown by watchTemplateRefusals, is what stops it.
+  const CREATE_HIDDEN = 'data-role-may-not-create';
+  const CREATE_BAR = 'data-role-may-not-create-reason';
+  const CREATE_KINDS = {
+    work_items: { labels: /^(add work item|new work item|create work item|create new work item|create a work item|create your first work item|make a copy)$/i,
+      fallback: 'Your role may not create work items.' },
+    projects: { labels: /^(add project|new project|create project|create new project|create a project|create your first project|start your first project|build your first project)$/i,
+      fallback: 'Your role may not create projects.' },
+  };
+  const CREATE_CLICKABLE = 'button, [role="menuitem"], [role="option"], [cmdk-item], [role="button"], .cursor-pointer';
+  const MAY_NOT_CREATE = 'ROLE_MAY_NOT_CREATE';
+  const MAY_NOT_CREATE_PROJECT = 'ROLE_MAY_NOT_CREATE_PROJECT';
+  const createAccess = new Map();   // slug -> {at, value}: value is org-api's answer ({work_items, projects}), or null while first asked
+  function createAccessFor(slug) {
+    const hit = createAccess.get(slug);
+    if (!hit || (hit.value && Date.now() - hit.at > 60000)) {
+      createAccess.set(slug, { at: Date.now(), value: hit ? hit.value : null });
+      const keep = (value) => { createAccess.set(slug, { at: Date.now(), value }); guardCreate(); };
+      fetch('/org/api/can-create?workspace=' + encodeURIComponent(slug), { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : Promise.reject(r)))
+        .then((d) => keep(d && typeof d === 'object' ? d : {}))
+        .catch(() => keep({}));   // not known: Plane's controls stay, org-api still decides
+    }
+    return createAccess.get(slug).value;
+  }
+  function setCreateHidden(node, hide) {
+    if (hide && !node.hasAttribute(CREATE_HIDDEN)) {
+      node.setAttribute(CREATE_HIDDEN, '');
+      node.style.setProperty('display', 'none', 'important');
+    } else if (!hide && node.hasAttribute(CREATE_HIDDEN)) {
+      node.removeAttribute(CREATE_HIDDEN);
+      node.style.removeProperty('display');
+    }
+  }
+  function createControls(blocked) {
+    const found = new Set();
+    const matches = (text) => blocked.some((k) => CREATE_KINDS[k].labels.test(text.trim()));
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: (t) => (matches(t.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
+    });
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const start = t.parentElement;
+      if (!start || start.closest('a[href], [contenteditable="true"], [' + CREATE_BAR + ']')) continue;   // a work item's or project's own name is a link
+      let n = start;
+      for (let i = 0; n && n !== document.body && i < 5; n = n.parentElement, i++) {
+        if (n.matches(CREATE_CLICKABLE)) { found.add(n); break; }
+      }
+    }
+    for (const b of document.querySelectorAll('button[aria-label], [role="button"][aria-label]')) {
+      if (matches(b.getAttribute('aria-label'))) found.add(b);   // icon-only buttons, such as the sidebar's "Create new project"
+    }
+    if (blocked.includes('work_items')) {
+      for (const b of document.querySelectorAll('button[aria-label="Add"]:not([aria-haspopup])')) {
+        if (b.parentElement && b.parentElement.querySelector(':scope > button[aria-label="Collapse group"]')) found.add(b);
+      }
+    }
+    return found;
+  }
+  // Which of Plane's create forms this is: 'work_items' (the work item form, not its update or draft form),
+  // 'projects' (the create project form, the component above it that takes handleNextStep), or null.
+  function createKindOf(form) {
+    const meta = formMeta(form);
+    if (meta) return !meta.update && !meta.draft ? 'work_items' : null;
+    for (let n = currentFiber(form), i = 0; n && i < 30; n = n.return, i++) {
+      const p = n.memoizedProps;
+      if (p && typeof p === 'object' && 'handleNextStep' in p && 'workspaceSlug' in p) return 'projects';
+    }
+    return null;
+  }
+  function guardCreate() {
+    const slug = currentSlug();
+    const access = (slug && createAccessFor(slug)) || {};
+    const blocked = Object.keys(CREATE_KINDS).filter((k) => access[k] && access[k].can_create === false);
+    const hide = blocked.length ? createControls(blocked) : new Set();
+    for (const n of document.querySelectorAll('[' + CREATE_HIDDEN + ']')) if (!hide.has(n)) setCreateHidden(n, false);
+    for (const n of hide) setCreateHidden(n, true);
+    for (const form of document.querySelectorAll('[role="dialog"] form')) {
+      const kind = blocked.length ? createKindOf(form) : null;
+      const stop = !!kind && blocked.includes(kind);
+      let bar = form.querySelector('[' + CREATE_BAR + ']');
+      if (stop && !bar) {
+        bar = document.createElement('div');
+        bar.setAttribute(CREATE_BAR, '');
+        bar.setAttribute('role', 'alert');
+        bar.textContent = access[kind].reason || CREATE_KINDS[kind].fallback;
+        bar.style.cssText = 'margin:0;padding:10px 12px;border-radius:6px;font-size:13px;line-height:1.45;'
+          + 'color:#8a1f1f;background:#fdecec;border:1px solid #f3b9b9;';
+        (form.firstElementChild || form).prepend(bar);   // inside the form's body: above the project picker, below a new project's emoji
+      } else if (!stop && bar) {
+        bar.remove();
+      }
+    }
+  }
+  function onCreateSubmit(e) {
+    const form = e.target;
+    if (!form || !form.querySelector || !form.querySelector('[' + CREATE_BAR + ']')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    notice(form.querySelector('[' + CREATE_BAR + ']').textContent, false);
+  }
+
+  // ---- The lines from Notion at the top of a Notion work item, read-only in Plane ------------------
+  // A work item that came from the Notion tracker (org/notion.py, description()) starts its description
+  // with lines written from Notion: "Template: Notion task", "Source Detail:", "Project:", "Meeting notes:",
+  // "Notion page:" (a link to the page), "Created in Notion:", and when there are any "Notion status:" and
+  // "Assigned in Notion (not in Plane):". They are Notion's, and the page's next change rewrites them. So
+  // that nobody changes them in Plane, every description editor gets a ProseMirror plugin (TipTap keeps the
+  // editor on its element as .editor; the Plugin class is taken from one of the editor's own plugins) that
+  // refuses a change to those lines (filterTransaction) and says why on screen (NOTION_LOCKED). It acts only
+  // when the description starts with such lines and one of them is "Notion page:" with a link to Notion, so a
+  // work item made by hand from the template "Notion task" is edited as before. Text below the lines, and a
+  // new line after them, can be typed as before; Plane reloading the description (one step replacing it all,
+  // with the lines still there, not a paste) goes through. The lines are dimmed, with "From Notion: change
+  // these lines in Notion." under them.
+  const NOTION_LOCK = 'data-custom-notion-lock';
+  const NOTION_LABELS = new Set(['template', 'source detail', 'project', 'meeting notes', 'notion page', 'created in notion',
+    'notion status', 'assigned in notion (not in plane)']);
+  const NOTION_LINK = /^https:\/\/([a-z0-9-]+\.)?notion\.(so|com|site)\//i;
+  const NOTION_LOCKED = 'These lines come from Notion and cannot be changed in Plane: change them in the Notion page ("Notion page: open in Notion").';
+  const notionLocked = new WeakSet();      // the editors that have the plugin
+  function notionLineCount(doc) {
+    let n = 0, page = false;
+    for (let i = 0; i < doc.childCount && i < 12; i++) {
+      const node = doc.child(i);
+      const first = node.type.name === 'paragraph' && node.firstChild;
+      if (!first || !first.isText || !first.marks.some((m) => m.type.name === 'bold')) break;
+      const label = first.text.trim().replace(/[:;]$/, '').trim().toLowerCase();
+      if (!NOTION_LABELS.has(label)) break;
+      if (label === 'notion page') {
+        node.forEach((child) => { if (child.marks.some((m) => m.type.name === 'link' && NOTION_LINK.test(m.attrs.href || ''))) page = true; });
+      }
+      n = i + 1;
+    }
+    return page ? n : 0;
+  }
+  function sameLines(a, b, n) {
+    if (b.childCount < n) return false;
+    for (let i = 0; i < n; i++) if (a.child(i).type !== b.child(i).type || !a.child(i).content.eq(b.child(i).content)) return false;
+    return true;
+  }
+  function notionLockStyle() {
+    if (document.getElementById('custom-notion-lock-style')) return;
+    const style = document.createElement('style');
+    style.id = 'custom-notion-lock-style';
+    let css = '';
+    for (let n = 1; n <= 12; n++) {
+      css += '[' + NOTION_LOCK + '="' + n + '"] > .ProseMirror > :nth-child(-n+' + n + '){opacity:.72;cursor:default;}'
+        + '[' + NOTION_LOCK + '="' + n + '"] > .ProseMirror > :nth-child(' + n + ')::after{content:"From Notion: change these lines in Notion.";'
+        + 'display:block;margin-top:2px;font-size:11px;font-weight:400;opacity:.8;}';
+    }
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+  function markNotionLines(view) {
+    const holder = view.dom.parentElement;
+    if (!holder) return;
+    const n = notionLineCount(view.state.doc);
+    if (n) { notionLockStyle(); if (holder.getAttribute(NOTION_LOCK) !== String(n)) holder.setAttribute(NOTION_LOCK, String(n)); }
+    else if (holder.hasAttribute(NOTION_LOCK)) holder.removeAttribute(NOTION_LOCK);
+  }
+  function lockNotionLines() {
+    document.querySelectorAll('.ProseMirror').forEach((el) => {
+      const editor = el.editor;
+      if (!editor || notionLocked.has(editor) || !editor.state || !editor.state.plugins.length || typeof editor.registerPlugin !== 'function') return;
+      notionLocked.add(editor);
+      const Plugin = editor.state.plugins[0].constructor;
+      try {
+        editor.registerPlugin(new Plugin({
+          filterTransaction(tr, state) {
+            if (!tr.docChanged) return true;
+            const n = notionLineCount(state.doc);
+            if (!n || sameLines(state.doc, tr.doc, n)) return true;
+            const step = tr.steps.length === 1 ? tr.steps[0] : null;
+            const reload = step && step.from === 0 && step.to === state.doc.content.size && !tr.getMeta('uiEvent') && notionLineCount(tr.doc) > 0;
+            if (reload) return true;            // Plane putting the saved description back in the editor
+            notice(NOTION_LOCKED, false);
+            return false;
+          },
+          view(view) { markNotionLines(view); return { update: markNotionLines }; },
+        }));
+      } catch (e) { /* an editor this cannot change is left as Plane made it */ }
+    });
+  }
+
   function inject() {
     document.querySelectorAll('a[href$="/drafts/"]:not([' + MARK + '])').forEach(ensureFor);
     ensureLauncher();
     sync();
+    guardSettings();
     lockRoles();
     resendButtons();
     expiredLink();
@@ -1048,11 +1302,14 @@
     templatesItem();
     syncTemplates();
     templateForms();
+    guardCreate();
+    lockNotionLines();
     if (shown && !shown.isConnected) document.body.appendChild(shown);
   }
   const observer = new MutationObserver(() => inject());
   const start = () => {
     showFlash(); watchEmailCheck(); watchTemplateRefusals();
+    document.addEventListener('submit', onCreateSubmit, true);     // before the template check: a refused role is told that first
     document.addEventListener('submit', onTemplateSubmit, true);
     inject(); observer.observe(document.body, { childList: true, subtree: true });
   };

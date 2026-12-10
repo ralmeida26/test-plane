@@ -36,6 +36,16 @@ rule holds at creation only; a later change of assignee (survey.sh pick adding t
   POST   /org/api/templates/check/api?workspace=<slug>&project=<id>&kind=issues|work-items
          was POST /api/v1/workspaces/<slug>/projects/<id>/<kind>/      (the public API, with X-Api-Key)
 
+The same three checks refuse a new work item of the Surveyor project (SRV) that is given a priority
+(surveyor.py, which also checks a change of priority); a template of that project cannot set one.
+
+Before any of that they refuse a new work item, in every project, from a person whose role may not create
+one: "Create tickets" set to No for the role or its level on the org chart (Structure -> Permissions,
+rolemap.PERMISSIONS: can_create_tickets). A workspace admin, and a login that is not in the chart today,
+may (orgchart.refusal). The 403 carries error_code ROLE_MAY_NOT_CREATE; static/apps.js hides Plane's create
+buttons from such a person (GET /org/api/can-create says whether) and shows this reason when a request is
+refused anyway.
+
 Plane's intake (a request accepted into the project) does not go through here.
 """
 
@@ -50,6 +60,7 @@ from psycopg.types.json import Jsonb
 import audit
 import core
 import plane
+import surveyor
 from core import ApiError, as_text, as_uuid, route
 
 ADMIN = 20                                  # Plane's role for an admin, in a workspace and in a project
@@ -62,6 +73,7 @@ TEMPLATE_LABEL = "Template"                  # the description line that names t
 LABEL_BAD = re.compile(r"[:\n\r{}<>]")
 PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 REFUSED = "TEMPLATE_FIELDS_REQUIRED"
+MAY_NOT_CREATE = "ROLE_MAY_NOT_CREATE"      # the org chart says the caller's role may not create work items
 
 
 # --------------------------------------------------------------------------- the description
@@ -296,7 +308,7 @@ def list_templates(ctx):
         raise ApiError(403, f"You are not a member of the {project['name']} project")
     opts = options(ctx.conn, project["id"])
     opts["roles"] = org_roles(ctx.conn, ctx.ws_id, project["id"])
-    return {"project": project, "can_edit": can_edit(ctx, project),
+    return {"project": project, "can_edit": can_edit(ctx, project), "no_priority": surveyor.is_surveyor(project),
             "templates": [with_rule(ctx.conn, ctx.ws_id, project["id"], t) for t in templates_of(ctx.conn, project["id"])],
             "options": opts, "field_types": FIELD_TYPES}
 
@@ -397,6 +409,9 @@ def clean_template(ctx, project, body, current=None):
     priority = t.get("priority") or None
     if priority is not None and priority not in PRIORITIES:
         raise ApiError(400, f"priority must be one of {', '.join(PRIORITIES)}")
+    if surveyor.sets_a_priority({"priority": priority}) and surveyor.is_surveyor(project):
+        raise ApiError(400, f"Work items of the {project['name']} project ({surveyor.IDENTIFIER}) have no priority: "
+                            "leave the template's Priority at \"Not set by the template\" or None")
     label_ids = clean_ids(ctx.conn, t.get("label_ids"), "label_ids",
                           "SELECT id FROM labels WHERE project_id = %s AND id = ANY(%s) AND deleted_at IS NULL", project["id"], "labels")
     assignee_ids = clean_ids(ctx.conn, t.get("assignee_ids"), "assignee_ids",
@@ -596,7 +611,9 @@ def assignee_problem(conn, ws_id, project, template, assignees):
 
 
 def refuse_if_missing(conn, ws_id, project, body, api=False):
-    """Raise the 400 when a new work item of the project misses what its template requires."""
+    """Raise the 400 when a new work item of the project misses what its template requires, or is a work item
+    of the Surveyor project with a priority (surveyor.py)."""
+    surveyor.refuse_priority(project, body, creating=True)
     template, values = template_for(conn, project["id"], description_of(body))
     if template is None:
         return
@@ -616,6 +633,15 @@ def refuse_if_missing(conn, ws_id, project, body, api=False):
                    assignee=problem[1] if problem else None)
 
 
+def refuse_if_role_may_not_create(conn, ws_id, user_id, is_admin):
+    """The org chart's "Create tickets" set to No for the caller's role (or its level): 403, Plane is not called."""
+    import orgchart                                     # here, as in org_roles
+    key, what = orgchart.CREATE_KINDS["work_items"]
+    reason = orgchart.refusal(conn, ws_id, workspace_today(conn, ws_id), user_id, is_admin, key, what)
+    if reason:
+        raise ApiError(403, "Work item not created: y" + reason[1:], error_code=MAY_NOT_CREATE)
+
+
 def description_of(body):
     value = body.get("description_html") if isinstance(body, dict) else None
     return value if isinstance(value, str) else ""
@@ -624,6 +650,7 @@ def description_of(body):
 @route("POST", "/templates/check/create", write=True)
 def check_create(ctx):
     project = project_of(ctx)
+    refuse_if_role_may_not_create(ctx.conn, ctx.ws_id, ctx.user_id, ctx.is_admin)
     refuse_if_missing(ctx.conn, ctx.ws_id, project, ctx.body)
     sid = plane.session_cookie(ctx.cookie)
     if not sid:
@@ -635,6 +662,7 @@ def check_create(ctx):
 @route("POST", "/templates/check/draft", write=True)
 def check_draft(ctx):
     draft_id = as_uuid(ctx.query.get("draft"), "draft", required=True)
+    refuse_if_role_may_not_create(ctx.conn, ctx.ws_id, ctx.user_id, ctx.is_admin)
     draft = ctx.conn.execute("SELECT project_id FROM draft_issues WHERE id = %s AND workspace_id = %s AND deleted_at IS NULL",
                              (draft_id, ctx.ws_id)).fetchone()
     if draft and draft["project_id"]:
@@ -658,13 +686,12 @@ def check_api(ctx):
     key = ctx.headers.get("X-Api-Key") or ""
     ws = core.workspace_by_slug(ctx.conn, slug) if slug else None
     if ws and key:
-        token = ctx.conn.execute(
-            """SELECT user_id FROM api_tokens WHERE token = %s AND is_active AND deleted_at IS NULL
-                  AND (expired_at IS NULL OR expired_at > now()) AND (workspace_id IS NULL OR workspace_id = %s)""",
-            (key, ws["id"])).fetchone()
+        user_id = core.api_key_user(ctx.conn, key, ws["id"])
         project = ctx.conn.execute("SELECT id, name, identifier FROM projects WHERE id = %s AND workspace_id = %s AND deleted_at IS NULL",
                                    (project_id, ws["id"])).fetchone()
-        if token and project and project_role(ctx.conn, project_id, token["user_id"]) is not None:
+        if user_id and project and project_role(ctx.conn, project_id, user_id) is not None:
+            member = core.membership(ctx.conn, ws["id"], user_id)
+            refuse_if_role_may_not_create(ctx.conn, ws["id"], user_id, bool(member) and member["role"] == ADMIN)
             refuse_if_missing(ctx.conn, ws["id"], project, ctx.body, api=True)
     headers = {"X-Api-Key": key} if key else {}
     return plane.forward(ctx.host, "POST", f"/api/v1/workspaces/{quote(slug, safe='')}/projects/{project_id}/{kind}/", ctx.body, headers)

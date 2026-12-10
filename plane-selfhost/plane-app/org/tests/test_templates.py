@@ -126,6 +126,20 @@ class TemplateCase(WorkspaceCase):
             except ApiError as exc:
                 return exc, forward
 
+    def call_api(self, key, body, kind="work-items"):
+        """The public API's create request (POST /api/v1/.../<kind>/) as the proxy hands it on, with an API key."""
+        for m, regex, handler, flags in core.ROUTES:
+            if m == "POST" and regex.match("/org/api/templates/check/api"):
+                break
+        self.assertIs(flags["auth"], False)                 # an API client has a key, not a session
+        ctx = Ctx(self.conn, None, None, None, {"workspace": self.ws["slug"], "project": str(self.project), "kind": kind}, body, {},
+                  headers={"X-Api-Key": key} if key else {}, host="plane.test")
+        with mock.patch.object(templates.plane, "forward", return_value=CREATED) as forward:
+            try:
+                return handler(ctx), forward
+            except ApiError as exc:
+                return exc, forward
+
     def add(self, who="admin", body=None, project=None):
         result, _ = self.call(who, "POST", "/templates", {"project": str(project or self.project)}, body or WORKSHOP)
         return result
@@ -268,19 +282,6 @@ class PublicApi(TemplateCase):
             """INSERT INTO api_tokens (id, token, label, user_type, user_id, workspace_id, description, is_active, created_at, updated_at)
                VALUES (%s, %s, 'test', 0, %s, %s, '', true, now(), now())""", (uuid.uuid4(), self.key, self.users["member"], self.ws["id"]))
 
-    def call_api(self, key, body, kind="work-items"):
-        for m, regex, handler, flags in core.ROUTES:
-            if m == "POST" and regex.match("/org/api/templates/check/api"):
-                break
-        self.assertIs(flags["auth"], False)                 # an API client has a key, not a session
-        ctx = Ctx(self.conn, None, None, None, {"workspace": self.ws["slug"], "project": str(self.project), "kind": kind}, body, {},
-                  headers={"X-Api-Key": key} if key else {}, host="plane.test")
-        with mock.patch.object(templates.plane, "forward", return_value=CREATED) as forward:
-            try:
-                return handler(ctx), forward
-            except ApiError as exc:
-                return exc, forward
-
     def test_a_key_of_a_member_of_the_project_is_held_to_the_template(self):
         for kind in ("work-items", "issues"):
             result, forward = self.call_api(self.key, {"name": "x"}, kind)
@@ -398,6 +399,89 @@ class AssigneeRule(TemplateCase):
                          [self.users["member"]])
         self.assertEqual(templates.effective_assignees(self.conn, self.project, {"assignee_ids": [str(self.users["member"])]}, api=True), [])
         self.assertEqual(templates.effective_assignees(self.conn, self.project, {"assignee_ids": ["not-a-uuid", str(self.users["outsider"])]}), [])
+
+
+class RoleMayNotCreate(TemplateCase):
+    """The org chart's "Create tickets" set to No for a level or a role: its holders create no work item, in any project.
+    member holds a role of that level; lead (a member of the workspace) a role above it; admin (a workspace admin) a role of
+    that level too, and may all the same."""
+
+    STAFF_NO = 'Work item not created: your role, Surveyor (Staff), may not create work items. On the org chart, "Create tickets" is set to No for its level, Staff'
+
+    def setUp(self):
+        super().setUp()
+        self.user("lead")
+        self.join("lead", MEMBER)
+        self.project_member(self.project, "lead", MEMBER)
+        doc = {"version": 1, "levels": [{"name": "Head"}, {"name": "Staff", "permissions": {"can_create_tickets": False}}],
+               "departments": [{"name": "Claims", "lead_role": "Head of Claims"}],
+               "roles": [{"name": "Head of Claims", "department": "Claims", "level": "Head", "reports_to": None},
+                         {"name": "Surveyor", "department": "Claims", "level": "Staff", "reports_to": "Head of Claims"},
+                         {"name": "Clerk", "department": "Claims", "level": "Staff", "reports_to": "Head of Claims"}],
+               "people": [{"full_name": "Lee Lead", "email": f"lead.{self.tag}@example.invalid", "role": "Head of Claims"},
+                          {"full_name": "Sam Survey", "email": f"member.{self.tag}@example.invalid", "role": "Surveyor"},
+                          {"full_name": "Ada Admin", "email": f"admin.{self.tag}@example.invalid", "role": "Clerk"}]}
+        result, _ = self.call("root", "POST", "/structure/import", body={"structure": doc})
+        self.assertNotIsInstance(result, ApiError, result)
+        self.surveyor = self.conn.execute("SELECT id FROM custom_role WHERE workspace_id = %s AND name = 'Surveyor'", (self.ws["id"],)).fetchone()["id"]
+
+    def create(self, who, project=None):
+        return self.call(who, "POST", "/templates/check/create", {"project": str(project or self.project)}, {"name": "x", "description_html": PLANE_HTML})
+
+    def test_a_role_of_that_level_is_refused_in_every_project_and_plane_never_sees_it(self):
+        for project in (self.project, self.other):
+            result, forward = self.create("member", project)
+            self.refused(result, 403, self.STAFF_NO)
+            self.assertEqual(result.extra, {"error_code": "ROLE_MAY_NOT_CREATE"})
+            forward.assert_not_called()
+
+    def test_a_role_above_it_a_workspace_admin_and_a_login_outside_the_chart_may(self):
+        for who in ("lead", "admin", "guest"):
+            self.assertEqual(self.create(who)[0], CREATED, who)
+
+    def test_it_is_checked_before_the_template_s_fields(self):
+        self.add()
+        result, _ = self.call("member", "POST", "/templates/check/create", {"project": str(self.project)}, {"name": "x"})
+        self.refused(result, 403, "may not create work items")
+
+    def test_the_role_s_own_setting_wins_over_its_level(self):
+        self.conn.execute("UPDATE custom_role SET can_create_tickets = true WHERE id = %s", (self.surveyor,))
+        self.assertEqual(self.create("member")[0], CREATED)
+        self.conn.execute("UPDATE custom_level SET can_create_tickets = NULL WHERE workspace_id = %s", (self.ws["id"],))
+        self.conn.execute("UPDATE custom_role SET can_create_tickets = false WHERE id = %s", (self.surveyor,))
+        self.refused(self.create("member")[0], 403, '"Create tickets" is set to No for the role (Structure → Permissions)')
+        self.assertEqual(self.create("lead")[0], CREATED)
+
+    def test_the_page_script_is_told_whether_and_why(self):
+        told, _ = self.call("member", "GET", "/can-create")
+        self.assertEqual(told["work_items"]["can_create"], False)
+        self.assertTrue(told["work_items"]["reason"].startswith('Your role, Surveyor (Staff), may not create work items. On the org chart, "Create tickets"'), told)
+        self.assertEqual(told["projects"], {"can_create": True, "reason": None})          # the other permission is its own
+        for who in ("lead", "admin", "guest"):
+            told, _ = self.call(who, "GET", "/can-create")
+            self.assertEqual(told["work_items"], {"can_create": True, "reason": None}, who)
+
+    def test_a_draft_made_into_a_work_item_and_an_api_key_are_refused_too(self):
+        draft = uuid.uuid4()
+        self.conn.execute(
+            """INSERT INTO draft_issues (id, name, description_json, description_html, priority, sort_order, workspace_id, project_id,
+                                         created_at, updated_at)
+               VALUES (%s, 'Draft', '{}', '<p></p>', 'none', 65535, %s, %s, now(), now())""", (draft, self.ws["id"], self.project))
+        result, forward = self.call("member", "POST", "/templates/check/draft", {"draft": str(draft)}, {"description_html": PLANE_HTML})
+        self.refused(result, 403, self.STAFF_NO)
+        forward.assert_not_called()
+        self.assertEqual(self.call("lead", "POST", "/templates/check/draft", {"draft": str(draft)}, {"description_html": PLANE_HTML})[0], CREATED)
+        for who, outcome in (("member", 403), ("lead", CREATED), ("admin", CREATED)):
+            key = "plane_api_" + uuid.uuid4().hex
+            self.conn.execute(
+                """INSERT INTO api_tokens (id, token, label, user_type, user_id, workspace_id, description, is_active, created_at, updated_at)
+                   VALUES (%s, %s, 'test', 0, %s, %s, '', true, now(), now())""", (uuid.uuid4(), key, self.users[who], self.ws["id"]))
+            result, forward = self.call_api(key, {"name": "x", "description_html": PLANE_HTML})
+            if outcome == 403:
+                self.refused(result, 403, self.STAFF_NO)
+                forward.assert_not_called()
+            else:
+                self.assertEqual(result, CREATED, who)
 
 
 if __name__ == "__main__":

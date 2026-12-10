@@ -206,6 +206,7 @@
       [{ value: '', label: 'The project\'s default state' }, ...o.states.map((s) => ({ value: s.id, label: s.name + (s.is_default ? ' (default)' : '') }))], t.state_id || '');
     const prio = App.options(el('select', { id: 't-priority', onchange: (e) => { t.priority = e.target.value || null; } }),
       [{ value: '', label: 'Not set by the template' }, ...PRIORITIES.map(([value, label]) => ({ value, label }))], t.priority || '');
+    if (S.data.no_priority) { prio.value = ''; prio.disabled = true; t.priority = null; }   // the Surveyor project (SRV): no priority
     const checks = (list, key, empty) => list.length
       ? el('div', 'checks', ...list.map((x) => el('label', null, el('input', { type: 'checkbox', checked: t[key].includes(x.id),
           onchange: (e) => { t[key] = e.target.checked ? [...t[key], x.id] : t[key].filter((y) => y !== x.id); } }), x.name)))
@@ -275,7 +276,7 @@
       el('div', 'section-title', 'What the work item starts with'),
       App.field('Title', title, 'Write {Field name} to put a field\'s value in the title, e.g. Survey at {Workshop name}.'),
       el('label', null, 'Description'), bar, rte,
-      el('div', 'fields', App.field('State', state), App.field('Priority', prio)),
+      el('div', 'fields', App.field('State', state), App.field('Priority', prio, S.data.no_priority ? 'Work items of this project have no priority: it is always None.' : undefined)),
       el('label', null, 'Labels'), checks(o.labels, 'label_ids', 'The project has no labels.'),
       el('div', 'section-title', 'Assignee'),
       el('div', 'default-row', required, el('label', { for: 't-assignee-required' }, el('b', null, 'An assignee is required'), ' — Save in the create form is held back without one, and a work item created any other way (quick add, a copy, the API) is refused.')),

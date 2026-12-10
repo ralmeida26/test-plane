@@ -47,6 +47,13 @@
     .tile .value.good { color: var(--good); }
     .tile .value.critical { color: var(--critical); }
     .tile .note { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
+    button.tile { display: block; width: 100%; text-align: left; font-weight: 400; border-radius: 12px; }
+    button.tile:hover { border-color: var(--accent); }
+
+    /* The dialog a tile opens: the work items behind its number */
+    dialog:has(.item-list) { width: min(60rem, calc(100vw - 2rem)); }
+    .item-list td { font-size: 0.85rem; }
+    .item-list .overdue { color: var(--critical); }
 
     .grid { display: grid; gap: 1rem; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
     @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
@@ -214,7 +221,7 @@
       return items;
     }
     const toItem = (i, project) => ({
-      id: i.id, project: project.id, group: i.state__group, priority: i.priority || 'none',
+      id: i.id, project: project.id, name: i.name || '(untitled)', seq: i.sequence_id, group: i.state__group, priority: i.priority || 'none',
       created: new Date(i.created_at), completed: i.completed_at ? new Date(i.completed_at) : null,
       due: i.target_date || null, assignees: i.assignee_ids || [],
     });
@@ -534,18 +541,61 @@
 
     function renderKpis(items) {
       const c = countBy(items, 'group', GROUPS.map((g) => g.id)), total = items.length;
-      const late = items.filter((i) => overdue(i, todayIso())).length;
+      const today = todayIso();
+      const late = items.filter((i) => overdue(i, today));
+      // [label, value, note, tone, the work items behind the number]
       const tiles = [
-        ['Total work items', compact(total), c.cancelled ? `${fmt(c.cancelled)} of them cancelled` : 'none cancelled'],
-        ['Pending work items', compact(c.backlog + c.unstarted), `${fmt(c.backlog)} in Backlog, ${fmt(c.unstarted)} Unstarted`],
-        ['In progress work items', compact(c.started), 'in a Started state'],
-        ['Completed work items', compact(c.completed), total ? `${share(c.completed, total)} of all work items` : 'nothing yet', 'good'],
-        ['Overdue work items', (late ? '⚑ ' : '') + compact(late), late ? 'due before today and not done' : 'nothing past its due date', late ? 'critical' : ''],
+        ['Total work items', compact(total), c.cancelled ? `${fmt(c.cancelled)} of them cancelled` : 'none cancelled', '', items],
+        ['Pending work items', compact(c.backlog + c.unstarted), `${fmt(c.backlog)} in Backlog, ${fmt(c.unstarted)} Unstarted`, '',
+          items.filter((i) => i.group === 'backlog' || i.group === 'unstarted')],
+        ['In progress work items', compact(c.started), 'in a Started state', '', items.filter((i) => i.group === 'started')],
+        ['Completed work items', compact(c.completed), total ? `${share(c.completed, total)} of all work items` : 'nothing yet', 'good',
+          items.filter((i) => i.group === 'completed')],
+        ['Overdue work items', (late.length ? '⚑ ' : '') + compact(late.length), late.length ? 'due before today and not done' : 'nothing past its due date',
+          late.length ? 'critical' : '', late],
       ];
       const box = clear($('kpis'));
-      for (const [label, value, note, tone] of tiles) {
-        box.append(el('div', 'card tile', el('div', 'label', label), el('div', 'value' + (tone ? ' ' + tone : ''), value), el('div', 'note', note)));
+      for (const [label, value, note, tone, list] of tiles) {
+        box.append(el('button', { type: 'button', class: 'card tile', title: 'Show these work items', onclick: () => showItems(label, list) },
+          el('div', 'label', label), el('div', 'value' + (tone ? ' ' + tone : ''), value), el('div', 'note', note)));
       }
+    }
+
+    /** The dialog a tile opens: every work item its number counts, in the filters' scope, with a link into Plane. */
+    function showItems(label, list) {
+      const slug = state.workspace.slug, today = todayIso();
+      const scope = [$('f-project').selectedOptions[0]?.textContent, $('f-period').selectedOptions[0]?.textContent].filter(Boolean).join(' · ');
+      const groupLabel = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]));
+      const priorityLabel = Object.fromEntries(PRIORITIES.map((p) => [p.id, p.label]));
+      const sorted = [...list].sort((a, b) => {
+        const pa = data.byId.get(a.project), pb = data.byId.get(b.project);
+        return (pa?.name || '').localeCompare(pb?.name || '') || (b.seq || 0) - (a.seq || 0);
+      });
+      const body = el('div', null, el('p', 'muted', `${plural(list.length, 'work item', 'work items')} · ${scope}`));
+      if (!list.length) body.append(el('p', 'empty muted', 'No work items.'));
+      else {
+        const rows = sorted.map((i) => {
+          const p = data.byId.get(i.project);
+          const key = p && i.seq ? `${p.identifier}-${i.seq}` : '';
+          return [
+            el('span', null, key ? el('a', { href: `/${slug}/browse/${key}/` }, key) : null, key ? ' ' : null, i.name),
+            p ? p.name : '',
+            groupLabel[i.group] || i.group || '',
+            priorityLabel[i.priority] || i.priority,
+            i.due ? el('span', { class: overdue(i, today) ? 'overdue' : null }, App.fmtDay(i.due)) : '—',
+            i.assignees.length ? i.assignees.map((a) => data.names.get(a) || 'Former member').join(', ') : 'Unassigned',
+          ];
+        });
+        const t = el('table', 'item-list');
+        const hr = el('tr');
+        for (const h of ['Work item', 'Project', 'State', 'Priority', 'Due', 'Assignees']) hr.append(el('th', { scope: 'col' }, h));
+        const tb = el('tbody');
+        for (const r of rows) { const tr = el('tr'); r.forEach((c) => tr.append(el('td', null, c))); tb.append(tr); }
+        t.append(el('thead', null, hr), tb);
+        body.append(el('div', 'scroll-x', t));
+      }
+      hideTip();
+      App.dialog({ title: label, body });
     }
 
     function renderState(items, empty) {
@@ -658,7 +708,8 @@
       const foot = clear($('foot'));
       foot.append('Source: Plane. The work items of the projects you are a member of, without archived ones; '
         + 'the period counts work items created in it. Pending is Backlog and Unstarted, in progress is Started, '
-        + 'and overdue is a due date before today on a work item that is not Completed or Cancelled.');
+        + 'and overdue is a due date before today on a work item that is not Completed or Cancelled. '
+        + 'Click a total to see the work items it counts.');
       if (data.skipped.length) {
         foot.append(` Not counted: ${data.skipped.map((p) => p.name).join(', ')} (you are not a member of ${data.skipped.length === 1 ? 'that project' : 'those projects'}).`);
       }
